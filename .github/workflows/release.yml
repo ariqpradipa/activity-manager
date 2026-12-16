@@ -1,0 +1,332 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version tag to package (e.g. v1.0.0; defaults to Cargo.toml version)"
+        required: false
+        default: ""
+      draft:
+        description: "Create as a draft GitHub Release (manual dispatch only)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Validate & Prepare Release
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (rustfmt)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Verify code formatting
+        run: cargo fmt --all -- --check
+
+      - name: Resolve and validate release metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)"
+
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG="${{ github.ref_name }}"
+            VERSION="${TAG#v}"
+            if [[ "$VERSION" != "$CARGO_VERSION" ]]; then
+              echo "ERROR: Git tag '$TAG' ($VERSION) does not match Cargo.toml version '$CARGO_VERSION'." >&2
+              echo "Run ./scripts/release.sh $VERSION to bump and tag cleanly." >&2
+              exit 1
+            fi
+            DRAFT="false"
+          else
+            INPUT_TAG="${{ inputs.tag }}"
+            if [[ -n "$INPUT_TAG" ]]; then
+              TAG="$INPUT_TAG"
+              VERSION="${TAG#v}"
+            else
+              VERSION="$CARGO_VERSION"
+              TAG="v${CARGO_VERSION}"
+            fi
+            DRAFT="${{ inputs.draft }}"
+          fi
+
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
+          echo "Preparing Activity Manager release: tag=$TAG version=$VERSION prerelease=$PRERELEASE draft=$DRAFT"
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    needs: prepare
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure Xcode Metal toolchain is available
+        run: |
+          if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+
+      - name: Setup Rust toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package macOS .app & .dmg
+        run: |
+          chmod +x scripts/bundle-app.sh
+          ./scripts/bundle-app.sh \
+            --target "${{ matrix.target }}" \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --out-dir dist \
+            --dmg \
+            --skip-build
+          ls -lh dist/
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - arch: arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            rpm \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxcb1-dev \
+            libx11-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libvulkan-dev
+
+      - name: Setup Rust toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package Linux .tar.gz, .deb & .rpm
+        run: |
+          chmod +x scripts/package-linux.sh
+          ./scripts/package-linux.sh \
+            --target "${{ matrix.target }}" \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --out-dir dist \
+            --skip-build
+          ls -lh dist/
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-pc-windows-msvc
+            runner: windows-2025
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package Windows .zip
+        shell: pwsh
+        run: |
+          .\scripts\package-windows.ps1 `
+            -Target "${{ matrix.target }}" `
+            -Arch "${{ matrix.arch }}" `
+            -Version "${{ needs.prepare.outputs.version }}" `
+            -OutDir dist `
+            -SkipBuild
+          Get-ChildItem dist
+
+      - name: Upload Windows archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C sha256sum $(ls -1 | sort) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate SLSA build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.dmg
+            release-assets/*.tar.gz
+            release-assets/*.deb
+            release-assets/*.rpm
+            release-assets/*.zip
+
+      - name: Compose release body
+        shell: bash
+        run: |
+          VER="${{ needs.prepare.outputs.version }}"
+          python3 - "$VER" <<'PY'
+          import pathlib, sys, textwrap
+          ver = sys.argv[1]
+          body = textwrap.dedent(f"""\
+              ## Downloads — Activity Manager v{ver}
+
+              | Platform | Architecture | Package |
+              | --- | --- | --- |
+              | **macOS** | Apple Silicon (M1–M4) | `Activity-Manager-{ver}-macos-arm64.dmg` |
+              | **macOS** | Intel (x86_64) | `Activity-Manager-{ver}-macos-x86_64.dmg` |
+              | **Linux** (Debian / Ubuntu) | x86_64 / ARM64 | `activity-manager_{ver}_amd64.deb` · `activity-manager_{ver}_arm64.deb` |
+              | **Linux** (Fedora / RHEL / openSUSE) | x86_64 / ARM64 | `activity-manager-{ver}-1.x86_64.rpm` · `activity-manager-{ver}-1.aarch64.rpm` |
+              | **Linux** (Arch / NixOS / Portable) | x86_64 / ARM64 | `Activity-Manager-{ver}-linux-x86_64.tar.gz` · `Activity-Manager-{ver}-linux-arm64.tar.gz` |
+              | **Windows 10 / 11** | x86_64 / ARM64 | `Activity-Manager-{ver}-windows-x86_64.zip` · `Activity-Manager-{ver}-windows-arm64.zip` |
+
+              ### Verify Checksums
+              ```bash
+              sha256sum -c SHA256SUMS.txt --ignore-missing
+              ```
+          """)
+          pathlib.Path("release-body.md").write_text(body)
+          PY
+          cat release-body.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: Activity Manager ${{ needs.prepare.outputs.tag }}
+          body_path: release-body.md
+          generate_release_notes: true
+          draft: ${{ needs.prepare.outputs.draft == 'true' }}
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.dmg
+            release-assets/*.tar.gz
+            release-assets/*.deb
+            release-assets/*.rpm
+            release-assets/*.zip
+            release-assets/SHA256SUMS.txt

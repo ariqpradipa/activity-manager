@@ -132,3 +132,21 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo bench
 ```
+
+## CI/CD & Release Management
+
+- **Continuous Integration** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): Runs `rustfmt`, strict `clippy -D warnings`, and native unit + OS integration tests on every push and pull request across **macOS**, **Ubuntu Linux**, and **Windows**.
+- **Automated Multi-OS Releases** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): Triggered automatically on SemVer tags (`v*.*.*`) or manually via `workflow_dispatch`. Builds native release artifacts for all 6 targets, generates a unified `SHA256SUMS.txt` manifest and SLSA build provenance attestations, and publishes atomically to **GitHub Releases**:
+  - **macOS**: `Activity-Manager-<ver>-macos-{arm64,x86_64}.dmg`
+  - **Linux**: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL/Rocky/openSUSE), and portable `.tar.gz` (Arch/NixOS/any distro) for both `x86_64` and `arm64`
+  - **Windows**: `Activity-Manager-<ver>-windows-{x86_64,arm64}.zip`
+
+### Cutting a Release
+
+```bash
+# 1. Bumps Cargo.toml + Cargo.lock, runs fmt/clippy/tests, commits, and creates annotated tag v1.0.0
+./scripts/release.sh 1.0.0
+
+# 2. Push commit + tag to trigger the automated multi-OS GitHub Release workflow
+git push origin main --follow-tags
+```

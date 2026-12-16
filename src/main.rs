@@ -1,6 +1,11 @@
 //! Activity Manager — Next-generation native cross-platform Activity Monitor
 //! for macOS, Linux (Wayland & X11), and Windows built with Rust & GPUI.
 
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use activity_manager::ui::app_view::{
     ActivityManagerView, CycleTheme, FocusSearch, ForceQuitSelected, QuitApp, QuitSelected,
     RefreshNow, ResetColumns, ShowPerformance, ShowPorts, ShowProcesses, ToggleInspector,

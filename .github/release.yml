@@ -1,0 +1,29 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - dependabot
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking
+    - title: Features & Enhancements
+      labels:
+        - enhancement
+        - feature
+    - title: Performance & Optimization
+      labels:
+        - performance
+    - title: Platform Support (macOS / Linux / Windows)
+      labels:
+        - macos
+        - linux
+        - windows
+    - title: Bug Fixes & Hardening
+      labels:
+        - bug
+        - security
+    - title: Other Changes
+      labels:
+        - "*"
