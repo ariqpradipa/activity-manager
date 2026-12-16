@@ -190,7 +190,7 @@ Name:           activity-manager
 Version:        ${RPM_VERSION}
 Release:        1
 Summary:        Next-generation native GPU-accelerated Activity Monitor
-License:        MIT
+License:        GPL-3.0-or-later
 URL:            https://github.com/ariqpradipa/activity-manager
 AutoReqProv:    no
 Requires:       fontconfig, freetype, libxkbcommon, libxkbcommon-x11, libxcb, vulkan-loader

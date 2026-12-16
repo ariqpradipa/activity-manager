@@ -150,4 +150,4 @@ cargo run --release --locked
 
 The [developer guide](docs/development.md) covers the native backends, test commands, benchmark results, packaging and release process.
 
-[MIT license](LICENSE)
+Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-or-later`). Forks and modified distributions must remain open source under the same license.
