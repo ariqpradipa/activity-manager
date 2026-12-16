@@ -19,16 +19,29 @@ use gpui::{
 use gpui_platform::application;
 
 fn open_main_window(cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1320.0), px(820.0)), cx);
+    let minimum = size(px(960.), px(600.));
+    let mut initial = size(px(1320.), px(820.));
+    if let Some(display) = cx.primary_display() {
+        let work_area = display.visible_bounds().size;
+        initial.width = initial
+            .width
+            .min(work_area.width - px(32.))
+            .max(minimum.width);
+        initial.height = initial
+            .height
+            .min(work_area.height - px(32.))
+            .max(minimum.height);
+    }
+    let bounds = Bounds::centered(None, initial, cx);
 
     #[cfg(target_os = "macos")]
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(960.0), px(600.0))),
+        window_min_size: Some(minimum),
         titlebar: Some(TitlebarOptions {
             title: Some("Activity Manager".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(14.0), px(15.0))),
+            traffic_light_position: Some(point(px(16.0), px(20.0))),
         }),
         window_background: WindowBackgroundAppearance::Blurred,
         focus: true,
@@ -38,7 +51,7 @@ fn open_main_window(cx: &mut App) {
     #[cfg(target_os = "windows")]
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(960.0), px(600.0))),
+        window_min_size: Some(minimum),
         titlebar: Some(TitlebarOptions {
             title: Some("Activity Manager".into()),
             appears_transparent: true,
@@ -52,7 +65,14 @@ fn open_main_window(cx: &mut App) {
     #[cfg(target_os = "linux")]
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(960.0), px(600.0))),
+        window_min_size: Some(minimum),
+        // Wayland resolves the desktop entry by app ID. X11 also needs _NET_WM_ICON.
+        icon: Some(std::sync::Arc::new(
+            image::load_from_memory(include_bytes!("../assets/icon.png"))
+                .expect("bundled Activity Manager icon")
+                .thumbnail(128, 128)
+                .to_rgba8(),
+        )),
         app_id: Some("dev.activitymanager.ActivityManager".into()),
         titlebar: Some(TitlebarOptions {
             title: Some("Activity Manager".into()),
@@ -83,6 +103,23 @@ fn main() {
     });
 
     app.run(|cx: &mut App| {
+        // Cargo runs outside the .app bundle, where Finder cannot provide the Dock icon.
+        #[cfg(target_os = "macos")]
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            use objc2::AnyThread;
+            use objc2_app_kit::{NSApplication, NSImage};
+            use objc2_foundation::NSData;
+            let data = NSData::with_bytes(include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/assets/icon.png"
+            )));
+            if let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) {
+                // SAFETY: this runs on the main thread with a non-null NSImage.
+                unsafe {
+                    NSApplication::sharedApplication(main).setApplicationIconImage(Some(&icon))
+                };
+            }
+        }
         bind_app_keys(cx);
         bind_search_keys(cx);
 

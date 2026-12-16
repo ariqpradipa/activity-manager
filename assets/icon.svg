@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="case" x2="0.25" y2="1">
+      <stop stop-color="#333b3a"/>
+      <stop offset=".5" stop-color="#1a2022"/>
+      <stop offset="1" stop-color="#0b0d12"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#67716d"/>
+      <stop offset="1" stop-color="#23262c"/>
+    </linearGradient>
+    <linearGradient id="signal" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#ecff9e"/>
+      <stop offset=".52" stop-color="#b6f57a"/>
+      <stop offset="1" stop-color="#42d7a2"/>
+    </linearGradient>
+    <filter id="light" x="-60%" y="-40%" width="220%" height="180%">
+      <feGaussianBlur stdDeviation="34"/>
+    </filter>
+    <path id="wave" d="M244 557l35-110M344 662l104-322M445 756l158-488M606 670l86-266M744 584l36-112"/>
+  </defs>
+  <rect x="102" y="102" width="820" height="820" rx="192" fill="url(#case)" stroke="url(#rim)" stroke-width="6"/>
+  <g fill="none" stroke-linecap="round" stroke-width="78">
+    <use href="#wave" transform="translate(0 12)" stroke="#090e0d"/>
+    <use href="#wave" stroke="#a8ff67" opacity=".28" filter="url(#light)"/>
+    <use href="#wave" stroke="url(#signal)"/>
+  </g>
+</svg>

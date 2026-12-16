@@ -293,3 +293,33 @@ fn macos_mach_port_count() -> u32 {
         0
     }
 }
+
+/// The Windows shell and GPUI need the icon inside the PE, even when the
+/// executable is moved out of the portable distribution.
+#[cfg(windows)]
+#[test]
+fn windows_executable_includes_gpui_icon() {
+    use windows_sys::Win32::{
+        Foundation::FreeLibrary,
+        System::LibraryLoader::{FindResourceW, LOAD_LIBRARY_AS_DATAFILE, LoadLibraryExW},
+        UI::WindowsAndMessaging::RT_GROUP_ICON,
+    };
+    let path: Vec<_> = env!("CARGO_BIN_EXE_activity-manager")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: the path is terminated, and FindResourceW accepts an integer ID
+    // in the low word of its name argument. No executable code is loaded.
+    unsafe {
+        let module = LoadLibraryExW(
+            path.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE,
+        );
+        assert!(!module.is_null(), "{}", std::io::Error::last_os_error());
+        let found =
+            !FindResourceW(module, std::ptr::without_provenance(1), RT_GROUP_ICON).is_null();
+        FreeLibrary(module);
+        assert!(found, "Missing icon group with resource ID 1");
+    }
+}
