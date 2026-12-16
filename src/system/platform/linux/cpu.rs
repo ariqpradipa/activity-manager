@@ -155,13 +155,14 @@ fn read_per_core_ticks() -> Vec<CoreTicks> {
     let Ok(content) = fs::read_to_string("/proc/stat") else {
         return Vec::new();
     };
+    parse_per_core_ticks(&content)
+}
+
+fn parse_per_core_ticks(content: &str) -> Vec<CoreTicks> {
     let mut cores = Vec::new();
     for line in content.lines() {
-        let Some(rest) = line.strip_prefix("cpu") else {
-            continue;
-        };
-        let mut parts = rest.split_whitespace();
-        let Some(cpu_id) = parts.next() else {
+        let mut parts = line.split_whitespace();
+        let Some(cpu_id) = parts.next().and_then(|label| label.strip_prefix("cpu")) else {
             continue;
         };
         // Skip aggregate "cpu " line; keep "cpu0", "cpu1", ...
@@ -451,6 +452,17 @@ pub fn parse_cpu_list(spec: &str) -> HashSet<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aggregate_ticks_are_never_a_core_index() {
+        let cores = parse_per_core_ticks(
+            "cpu  12345 0 3 5 0 0 0 0\ncpu0 10 2 3 4 0 0 1 0\ncpu1 1 2 3 4 0 0 0 0",
+        );
+        assert_eq!(cores.len(), 2);
+        assert_eq!(cores[0].user, 12);
+        assert_eq!(cores[0].system, 4);
+        assert_eq!(cores[1].total(), 10);
+    }
 
     #[test]
     fn parses_linux_cpu_list_ranges() {

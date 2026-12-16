@@ -239,7 +239,9 @@ fn read_mounted_volumes() -> Vec<VolumeInfo> {
         };
         let Some(fstype) = cols.next() else { continue };
 
-        if is_pseudo_fs(fstype) || !dev.starts_with('/') {
+        // An overlay can be the actual root volume on immutable desktops and in containers.
+        let overlay_root = raw_mount == "/" && fstype == "overlay";
+        if !overlay_root && (is_pseudo_fs(fstype) || !dev.starts_with('/')) {
             continue;
         }
         let mount = unescape_mount_path(raw_mount);
