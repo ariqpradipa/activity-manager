@@ -1,152 +1,153 @@
-# Activity Manager
+<p align="center">
+  <img src="assets/icon.png" width="88" height="88" alt="">
+</p>
 
-A next-generation, native cross-platform Activity Monitor for **macOS**, **Linux** (Debian, Ubuntu, RHEL, Rocky, Fedora, Arch, openSUSE, Alpine, NixOS — Wayland & X11), and **Windows 10/11**, built with **Rust** (`1.100+`, Edition 2024) and **GPUI** (`0.3.0`, GPU-accelerated via Metal on macOS, Vulkan/wgpu on Linux, and Direct3D 11 on Windows).
+<h1 align="center">Activity Manager</h1>
 
-Designed to be faster, more accurate, more informative, and lower-overhead than built-in OS task managers and WebView-based monitors — backed directly by native OS kernel APIs with clean zero-cost platform isolation.
+<p align="center">
+  A native system monitor for <strong>macOS</strong>, <strong>Linux</strong> and <strong>Windows</strong>.<br>
+  Find what’s using memory, follow a CPU spike or see which process owns a port.
+</p>
 
-## Native Platform Architecture
+<p align="center">
+  <a href="https://github.com/ariqpradipa/activity-manager/releases">Releases</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="docs/development.md">Developer guide</a>
+</p>
 
-Each operating system gets a dedicated, zero-bloat native backend under `src/system/platform/` selected at compile time (only the target OS's dependencies are linked):
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/performance-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/performance-light.png">
+  <img src="docs/screenshots/performance-dark.png" width="100%" alt="Activity Manager on macOS showing live CPU, memory, GPU, disk I/O and network charts in the Performance overview">
+</picture>
 
-| Subsystem | macOS (`platform/macos`) | Linux (`platform/linux`) | Windows (`platform/windows`) |
-| --- | --- | --- | --- |
-| **Renderer & Windowing** | GPUI Metal · Native traffic lights · Blurred vibrancy · Dock reopen | GPUI wgpu (Vulkan) · Wayland & X11 · Adaptive CSD/SSD & GNOME/KDE button layout | GPUI Direct3D 11 · Native Win11 Mica backdrop · `WindowControlArea` Snap Layouts |
-| **CPU & Topology** | Mach `host_processor_info` + IOKit `IODeviceTree` Apple Silicon P/E cores | `/proc/stat`, `/proc/cpuinfo`, `/sys/devices/system/cpu` Intel hybrid & ARM big.LITTLE P/E cores | `NtQuerySystemInformation(SystemProcessorPerformanceInformation)` + `GetLogicalProcessorInformationEx` (`EfficiencyClass` P/E cores) |
-| **Memory & Pressure** | `host_statistics64` (exact Apple Activity Monitor formula) + `memorystatus_vm_pressure_level` | `/proc/meminfo`, `/proc/vmstat`, `zram`, kernel PSI (`/proc/pressure/memory`) | `GlobalMemoryStatusEx` + `GetPerformanceInfo` |
-| **GPU** | IOKit `IOAccelerator` (Device/Renderer/Tiler %, unified memory / VRAM) | `/sys/class/drm` (`amdgpu`, `i915`/`xe`, VirtIO) + optional dynamic `dlopen(libnvidia-ml.so.1)` | Unprivileged PDH `\GPU Engine(*)` & `\GPU Adapter Memory(*)` (NVIDIA, AMD, Intel, Qualcomm) |
-| **Disk & Volumes** | IOKit `IOBlockStorageDriver` + APFS `getfsstat` | `/proc/diskstats` + `/sys/block` models + `/proc/mounts` + `statvfs` (Btrfs subvolume dedup) | Unprivileged PDH `\PhysicalDisk(*)` + `GetLogicalDriveStringsW` / `GetDiskFreeSpaceExW` |
-| **Network Interfaces** | `sysctl(NET_RT_IFLIST2)` 64-bit `if_data64` (filters virtual/VPN) | `/proc/net/dev` + `/sys/class/net/*` (filters Docker/Podman/VPN/bridge) | `GetIfTable2` + `FreeMibTable` (`HardwareInterface` filter) |
-| **Per-Process Network** | Single persistent `/usr/bin/nettop` CSV PTY stream (`~0.06%` CPU, instant `SIGHUP` teardown) | Pure kernel `AF_NETLINK` `NETLINK_SOCK_DIAG` (`tcp_info.tcpi_bytes_received/acked`) + `/proc/<pid>/fd` | IP Helper `GetExtendedTcpTable` + `GetPerTcpConnectionEStats` (when elevated; clean zero-CPU idle when standard user) |
-| **Processes** | `libproc` + `rusage_info_v4` (`ri_phys_footprint`) + `kinfo_proc` + `CGWindowListCopyWindowInfo` | `/proc/[pid]/{stat,status,io,cmdline,exe,fd,cgroup}` + ELF arch + Flatpak/Snap/systemd scope grouping | `NtQuerySystemInformation(SystemProcessInformation)` + `QueryFullProcessImageNameW` + `IsWow64Process2` + `EnumWindows` |
-| **Ports & Sockets** | Direct `PROC_PIDLISTFDS` + `PROC_PIDFDSOCKETINFO` (zero `lsof`) | `/proc/net/{tcp,tcp6,udp,udp6,unix}` + `/proc/<pid>/fd` inodes (zero `ss`/`lsof`) | Unprivileged `GetExtendedTcpTable` + `GetExtendedUdpTable` (IPv4 & IPv6) |
-| **Deep Inspector & Control** | `PROC_PIDVNODEPATHINFO`, `KERN_PROCARGS2`, `kill(2)`, `open -R` (Finder) | `/proc/<pid>/{cwd,cmdline,environ,fd}`, `kill(2)`, `xdg-open` | PEB `ReadProcessMemory` command line, `WM_CLOSE` / `TerminateProcess` / `NtSuspendProcess`, `explorer.exe /select` |
+<p align="center">
+  Performance on macOS ·
+  <a href="docs/screenshots/performance-light.png">Light</a> ·
+  <a href="docs/screenshots/performance-dark.png">Dark</a>
+</p>
 
-## Shared Core Capabilities
+## Get started
 
-- **Three Process Views**: **Flat**, **Grouped (Apps & Helpers)** (aggregates multi-process browsers, IDEs, Flatpaks, and `.app` bundles with summed CPU, RAM, Disk I/O, Network throughput/totals, and threads), and **Process Tree** (parent-child hierarchy with collapse/expand).
-- **Resizable Columns**: Drag any header divider to widen/narrow columns freely (widen `Process Name` up to `900px` with synced horizontal scroll) or double-click a divider to auto-fit (`View → Reset Column Widths` restores defaults).
-- **Smart Search Syntax**: Fuzzy text search combined with structured filters:
-  - `pid:123` · `user:root` · `arch:arm64|apple|x86_64|intel|x86|rosetta` · `kind:app|bg|system` · `state:paused|running`
-  - `cpu>10` · `mem>500m` · `mem>1g` · `disk>1m` · `net>10k` · `nettotal>50m` · `is:windowed` · `is:restricted`
-- **Plain-Language Diagnostics**: Cross-platform **System Health Verdict** banner and a built-in **macOS + Linux + Windows Process Glossary** explaining cryptic system daemons (`launchd`, `WindowServer`, `systemd`, `dbus-daemon`, `pipewire`, `svchost.exe`, `dwm.exe`, `lsass.exe`, etc.).
-- **Honest OS Security Boundaries**: Never bypasses SIP, Unix permissions, `ptrace_scope`, or Windows UAC/PPL. Protected processes remain visible and are clearly marked as **Protected** rather than showing misleading zeros.
+Choose the package for your OS and processor from [GitHub Releases](https://github.com/ariqpradipa/activity-manager/releases), or [run the current source](#build-from-source). Packages target ARM64 and x86-64.
 
-## Benchmarks (Apple M4 · macOS 26.5 · Release Build)
+| Platform | Installation |
+| --- | --- |
+| **macOS** | Open the `.dmg` for Apple silicon or Intel and drag Activity Manager to Applications. |
+| **Linux** | Install the `.deb` or `.rpm` with your package manager. For the portable `.tar.gz`, extract it and run `./activity-manager`. The included `./install.sh` adds a desktop entry under `~/.local`. |
+| **Windows 10 and 11** | Extract the `.zip` and launch `Activity Manager.exe`. |
 
-| Workload | p50 | p95 | Notes |
-| --- | ---: | ---: | --- |
-| Full system + all processes sweep (~500 procs) | `4.05 ms` | `6.80 ms` | CPU, RAM, GPU, Disk, Net, Battery, all processes |
-| Direct kernel socket/ports scan | `0.71 ms` | `0.95 ms` | Zero subprocesses |
-| On-demand deep process inspection | `0.029 ms` | `0.035 ms` | CWD, args, env, open files, sockets, lineage |
-| Table build: Flat / Tree / Grouped | `0.014` / `0.035` / `0.063 ms` | — | Zero-clone `proc_idx` rows |
-| Smart query filter | `0.001 ms` | `0.001 ms` | Single-pass structured + fuzzy matcher |
-| Live GUI steady-state CPU (@ 1s refresh) | `~0.72%` (`+0.06%` nettop) | — | `<0.1%` total M4 capacity; zero leaks in Apple `leaks` check |
+### Three ways to investigate
 
-## Keyboard Shortcuts
+- **Which app is using the most memory?** Open **Processes**, choose **Grouped** and click **Memory**. Expand an app to see its helpers. **Flat** lists individual processes and **Tree** follows parent and child processes.
+- **What changed when the machine slowed down?** Click a chart above the process list to open its history in **Performance**. Check individual CPU cores, memory pressure, storage, network interfaces or power and temperature readings.
+- **What’s listening on port 3000?** Open **Ports & Sockets**, choose **Listening** and search for `3000`. Click a result to inspect its process. Switch to **Established** to see active connections.
 
-| macOS | Linux & Windows | Action |
+Click **Live** to pause sampling while you read a busy table. Click the clock to sample every 0.5, 1, 2 or 5 seconds. Drag a column divider to resize it or double-click to fit the contents. Activity Manager remembers the appearance, refresh interval, process view, sort order, inspector visibility and column widths.
+
+## Screenshots
+
+These screenshots show live readings on Linux and macOS. Select one to open it at full resolution.
+
+| Processes · Wayland | Inspector · X11 |
+| :---: | :---: |
+| [![Light process list with live resource charts and sortable columns](docs/screenshots/processes-linux-wayland.png)](docs/screenshots/processes-linux-wayland.png) | [![Dark process table beside the selected process’s CPU history, memory footprint and resource details](docs/screenshots/inspector-linux-x11.png)](docs/screenshots/inspector-linux-x11.png) |
+| **CPU detail · macOS** | **Ports & Sockets · macOS** |
+| [![CPU history and utilization for each efficiency and performance core](docs/screenshots/cpu-macos.png)](docs/screenshots/cpu-macos.png) | [![Listening TCP and UDP sockets filtered to the loopback address 127.0.0.1](docs/screenshots/ports-macos.png)](docs/screenshots/ports-macos.png) |
+
+## Search processes
+
+Press `/` to search by name, PID, user, executable path or command line. Search also matches descriptions in the built-in process glossary. Separate terms with spaces to require every condition.
+
+| Try | Find |
+| --- | --- |
+| `chrome mem>500m` | Chrome matches using at least 500 MiB of memory |
+| `kind:app cpu>10` | Apps using at least 10% CPU |
+| `user:root disk>1m` | Processes owned by root doing at least 1 MiB/s of disk I/O |
+| `net>10k` | Processes transferring at least 10 KiB/s |
+| `nettotal>50m` | Processes with at least 50 MiB of cumulative network traffic |
+| `pid:123` | PIDs starting with `123` |
+| `arch:x86_64 is:windowed` | x86-64 processes with a window |
+| `kind:bg state:paused` | Suspended background processes |
+| `is:restricted` | Processes with limited access |
+
+Size suffixes `k`, `m` and `g` use powers of 1024. Both `>` and `>=` include the threshold. **Ports & Sockets** has a separate search for a port, address, protocol, process name or PID.
+
+## Keyboard shortcuts
+
+| Action | macOS | Linux and Windows |
 | --- | --- | --- |
-| `⌘F` or `/` | `Ctrl+F` or `/` | Focus process / port search |
-| `↑` / `↓` | `↑` / `↓` | Move process selection |
-| `Enter` / `⌘I` | `Enter` / `Ctrl+I` | Open / toggle Process Inspector |
-| `Space` | `Space` | Expand or collapse Group / Tree row |
-| `⌘1` / `⌘2` / `⌘3` | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch Flat / Grouped / Tree view |
-| `⌘⇧1` / `⌘⇧2` / `⌘⇧3` | `Alt+1` / `Alt+2` / `Alt+3` | Switch Processes / Performance / Ports |
-| `⌘⌫` | `Delete` / `Ctrl+Backspace` | Quit / End selected process (with confirmation) |
-| `⌘⇧⌫` | `Shift+Delete` | Force Quit selected process (with confirmation) |
-| `⌘P` | `Ctrl+P` | Pause / resume live updates |
-| `⌘R` | `Ctrl+R` or `F5` | Immediate refresh |
-| `⌘⇧T` | `Ctrl+Shift+T` | Cycle appearance (`Auto` / `Dark` / `Light`) |
-| `Esc` | `Esc` | Clear search or dismiss modal |
+| Focus search | `⌘F` or `/` | `Ctrl+F` or `/` |
+| Select a process | `↑` / `↓` | `↑` / `↓` |
+| Open Inspector | `Enter` | `Enter` |
+| Toggle Inspector | `⌘I` | `Ctrl+I` |
+| Expand or collapse a group or branch | `Space` | `Space` |
+| Flat, Grouped, Tree | `⌘1` / `⌘2` / `⌘3` | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Processes, Performance, Ports & Sockets | `⌘⇧1` / `⌘⇧2` / `⌘⇧3` | `Alt+1` / `Alt+2` / `Alt+3` |
+| Pause or resume sampling | `⌘P` | `Ctrl+P` |
+| Refresh now | `⌘R` | `Ctrl+R` or `F5` |
+| Cycle Auto, Dark and Light | `⌘⇧T` | `Ctrl+Shift+T` |
+| Request quit or end task | `⌘⌫` | `Delete` or `Ctrl+Backspace` |
+| Request force quit | `⌘⇧⌫` | `Shift+Delete` |
+| Clear search or dismiss a confirmation | `Esc` | `Esc` |
 
-## Architecture
+## Platform differences
 
-```text
-src/
-├── main.rs                    # Cross-platform GPUI bootstrap, window options, menus & lifecycle
-├── lib.rs                     # Public modules for integration tests & benchmarks
-├── system/                    # Zero-UI telemetry facade + shared models
-│   ├── mod.rs                 # SystemCollector, SystemSnapshot, HistorySeries, PlatformMeta
-│   ├── {cpu,memory,disk,network,gpu,power,process,process_net,ports,inspect,control}.rs
-│   ├── glossary.rs            # Built-in macOS, Linux & Windows process glossary
-│   ├── verdict.rs             # Cross-platform System Health Verdict engine
-│   └── platform/
-│       ├── mod.rs             # Zero-cost compile-time backend selector + PLATFORM_META
-│       ├── macos/             # Mach, IOKit, CoreFoundation, CoreGraphics, libproc, PTY nettop
-│       ├── linux/             # /proc, /sys, statvfs, AF_NETLINK SOCK_DIAG, DRM + dlopen NVML
-│       └── windows/           # NtQuerySystemInformation, PDH, IP Helper, Win32, PEB inspector
-├── model/                     # Pure query parser, zero-clone view models & formatters
-└── ui/                        # Pure GPUI 0.3.0 adaptive desktop interface
+Activity Manager uses the host OS’s process and hardware APIs. Available readings depend on permissions, drivers and hardware. Protected processes can still appear in the table even when their details or controls are unavailable.
+
+- **macOS** shows Apple silicon core types and identifies translated processes on supported Macs. Per-process traffic comes from `nettop`.
+- **Linux** supports Wayland and X11. GPU readings come from DRM or NVIDIA’s NVML library when available.
+- **Windows** shows handles, nonpaged pool memory and page file estimates. Per-process network counters can require Administrator privileges.
+
+The inspector can show command arguments, environment variables, files, sockets and process ancestry where the OS exposes them. Check for sensitive values before sharing screenshots. Ending a process requires confirmation and can discard unsaved work.
+
+## Build from source
+
+Use stable Rust 1.100 or later and the native build tools for your platform. The [Cargo manifest](Cargo.toml) lists GPUI 0.3.0 and the dependencies for each OS.
+
+```sh
+git clone https://github.com/ariqpradipa/activity-manager.git
+cd activity-manager
 ```
-
-## Build & Run
-
-### Common Prerequisite
-
-- **Rust stable (`1.100+`)**: `rustup update stable`
 
 ### macOS
 
-```bash
-# One-time Xcode Metal shader toolchain
-xcodebuild -downloadComponent MetalToolchain
+Install Xcode. If the Metal compiler is missing, run `xcodebuild -downloadComponent MetalToolchain`. To build and open the application bundle, run the following commands.
 
-# Run directly or build the native .app bundle
-cargo run --release
-./scripts/bundle-app.sh && open "target/release/Activity Manager.app"
+```sh
+./scripts/bundle-app.sh
+open "target/release/Activity Manager.app"
 ```
 
-### Linux (Debian / Ubuntu / RHEL / Fedora / Arch / openSUSE / NixOS)
+### Linux
 
-Install GPUI's standard Linux desktop build libraries (Wayland + X11 + Vulkan + Fontconfig):
+Install the development libraries for your distribution, then run `cargo run --release --locked` from a Wayland or X11 session.
 
-```bash
-# Debian / Ubuntu
-sudo apt install build-essential pkg-config libwayland-dev libxkbcommon-dev \
+```sh
+# Debian and Ubuntu
+sudo apt install build-essential pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
   libxcb1-dev libx11-dev libfontconfig1-dev libfreetype-dev libvulkan-dev
 
-# Fedora / RHEL / Rocky / Alma
-sudo dnf install gcc pkg-config wayland-devel libxkbcommon-devel \
+# Fedora, RHEL, Rocky and AlmaLinux
+sudo dnf install gcc gcc-c++ pkg-config wayland-devel libxkbcommon-devel libxkbcommon-x11-devel \
   libxcb-devel libX11-devel fontconfig-devel freetype-devel vulkan-loader-devel
 
-# Arch / Manjaro
-sudo pacman -S base-devel pkgconf wayland libxkbcommon libxcb libx11 fontconfig freetype2 vulkan-icd-loader
-
-# Build & run (automatically selects Wayland when WAYLAND_DISPLAY is set, else X11)
-cargo run --release
+# Arch and Manjaro
+sudo pacman -S base-devel pkgconf wayland libxkbcommon libxkbcommon-x11 libxcb \
+  libx11 fontconfig freetype2 vulkan-icd-loader
 ```
 
-### Windows 10 / 11
+### Windows
 
-- Install **Visual Studio Build Tools** (Desktop development with C++ + Windows 10/11 SDK) and Rust (`x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`).
+Install Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Use the Rust MSVC toolchain for your processor and run the app from PowerShell.
 
 ```powershell
-cargo run --release
+cargo run --release --locked
 ```
 
-### Quality Checks
+## Development
 
-```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-cargo bench
-```
+The [developer guide](docs/development.md) covers the native backends, test commands, benchmark results, packaging and release process.
 
-## CI/CD & Release Management
-
-- **Continuous Integration** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): Runs `rustfmt`, strict `clippy -D warnings`, and native unit + OS integration tests on every push and pull request across **macOS**, **Ubuntu Linux**, and **Windows**.
-- **Automated Multi-OS Releases** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): Triggered automatically on SemVer tags (`v*.*.*`) or manually via `workflow_dispatch`. Builds native release artifacts for all 6 targets, generates a unified `SHA256SUMS.txt` manifest and SLSA build provenance attestations, and publishes atomically to **GitHub Releases**:
-  - **macOS**: `Activity-Manager-<ver>-macos-{arm64,x86_64}.dmg`
-  - **Linux**: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL/Rocky/openSUSE), and portable `.tar.gz` (Arch/NixOS/any distro) for both `x86_64` and `arm64`
-  - **Windows**: `Activity-Manager-<ver>-windows-{x86_64,arm64}.zip`
-
-### Cutting a Release
-
-```bash
-# 1. Bumps Cargo.toml + Cargo.lock, runs fmt/clippy/tests, commits, and creates annotated tag v1.0.0
-./scripts/release.sh 1.0.0
-
-# 2. Push commit + tag to trigger the automated multi-OS GitHub Release workflow
-git push origin main --follow-tags
-```
+[MIT license](LICENSE)
