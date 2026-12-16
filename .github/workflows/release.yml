@@ -32,7 +32,7 @@ jobs:
       draft: ${{ steps.meta.outputs.draft }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust (rustfmt)
         uses: dtolnay/rust-toolchain@stable
@@ -96,7 +96,7 @@ jobs:
             target: x86_64-apple-darwin
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Ensure Xcode Metal toolchain is available
         run: |
@@ -151,7 +151,7 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Linux build & packaging dependencies
         run: |
@@ -218,7 +218,7 @@ jobs:
             runner: windows-11-arm
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust toolchain (${{ matrix.target }})
         uses: dtolnay/rust-toolchain@stable
