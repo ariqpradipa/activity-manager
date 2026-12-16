@@ -1,6 +1,7 @@
 //! Audited RAII wrappers and safe helpers for Win32 / NT / PDH / IP Helper FFI.
 
 use std::ffi::c_void;
+use std::mem::size_of;
 use std::ptr;
 
 use windows_sys::Wdk::System::SystemInformation::{
@@ -151,14 +152,21 @@ impl OwnedPdhQuery {
             return Vec::new();
         }
 
-        let items = unsafe {
-            std::slice::from_raw_parts(
-                buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
-                count as usize,
-            )
-        };
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
+        let items_byte_len =
+            (count as usize).saturating_mul(size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>());
+        if items_byte_len > buf.len() {
+            return Vec::new();
+        }
+
+        let mut out = Vec::with_capacity(count as usize);
+        for idx in 0..(count as usize) {
+            let item = unsafe {
+                ptr::read_unaligned(
+                    buf.as_ptr()
+                        .add(idx * size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>())
+                        .cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
+                )
+            };
             if item.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA || item.szName.is_null() {
                 continue;
             }
@@ -248,6 +256,10 @@ pub(crate) fn reg_read_string(root: HKEY, subkey: &str, value_name: &str) -> Opt
 }
 
 /// Calls `NtQuerySystemInformation` with dynamic buffer growth into a reusable `Vec<u8>`.
+///
+/// Intended for variable-length information classes such as `SystemProcessInformation`.
+/// Fixed-record-multiple classes like `SystemProcessorPerformanceInformation` require
+/// buffers sized to an exact multiple of their element struct and must be queried directly.
 pub fn nt_query_system_info(
     class: SYSTEM_INFORMATION_CLASS,
     buf: &mut Vec<u8>,

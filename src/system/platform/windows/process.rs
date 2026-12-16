@@ -429,7 +429,10 @@ fn query_token_user(process_handle: HANDLE) -> Option<String> {
         return None;
     }
 
-    let token_user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
+    if buf.len() < size_of::<TOKEN_USER>() {
+        return None;
+    }
+    let token_user = unsafe { ptr::read_unaligned(buf.as_ptr().cast::<TOKEN_USER>()) };
     let sid = token_user.User.Sid;
     if sid.is_null() {
         return None;

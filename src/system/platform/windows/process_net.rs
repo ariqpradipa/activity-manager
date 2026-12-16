@@ -7,7 +7,7 @@
 //! zero CPU overhead while system-wide network and per-process sockets remain fully active.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,9 +17,10 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, GetPerTcp6ConnectionEStats, GetPerTcpConnectionEStats, MIB_TCP6ROW,
-    MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_LH, MIB_TCPTABLE_OWNER_PID, SetPerTcp6ConnectionEStats,
-    SetPerTcpConnectionEStats, TCP_ESTATS_DATA_ROD_v0, TCP_ESTATS_DATA_RW_v0,
-    TCP_TABLE_OWNER_PID_ALL, TcpConnectionEstatsData,
+    MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_LH, MIB_TCPROW_OWNER_PID,
+    MIB_TCPTABLE_OWNER_PID, SetPerTcp6ConnectionEStats, SetPerTcpConnectionEStats,
+    TCP_ESTATS_DATA_ROD_v0, TCP_ESTATS_DATA_RW_v0, TCP_TABLE_OWNER_PID_ALL,
+    TcpConnectionEstatsData,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, IN6_ADDR};
 
@@ -208,11 +209,12 @@ fn collect_v4_estats(
     if size == 0 {
         return;
     }
-    let mut buf = vec![0u8; size as usize];
+    let mut buf = vec![0u8; (size as usize).saturating_add(1024)];
+    let mut cap = buf.len() as u32;
     if unsafe {
         GetExtendedTcpTable(
             buf.as_mut_ptr().cast(),
-            &mut size,
+            &mut cap,
             0,
             AF_INET as u32,
             TCP_TABLE_OWNER_PID_ALL,
@@ -223,14 +225,24 @@ fn collect_v4_estats(
         return;
     }
 
-    let table = unsafe { &*(buf.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>()) };
-    let rows =
-        unsafe { std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize) };
+    let table_offset = offset_of!(MIB_TCPTABLE_OWNER_PID, table);
+    if buf.len() < size_of::<u32>() || buf.len() < table_offset {
+        return;
+    }
+    let count = (u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize)
+        .min((buf.len() - table_offset) / size_of::<MIB_TCPROW_OWNER_PID>());
     let rw = TCP_ESTATS_DATA_RW_v0 {
-        EnableCollection: true,
+        EnableCollection: 1,
     };
 
-    for row in rows {
+    for idx in 0..count {
+        let row = unsafe {
+            ptr::read_unaligned(
+                buf.as_ptr()
+                    .add(table_offset + idx * size_of::<MIB_TCPROW_OWNER_PID>())
+                    .cast::<MIB_TCPROW_OWNER_PID>(),
+            )
+        };
         // Only established/active data connections carry EStats counters (MIB_TCP_STATE_ESTAB == 5).
         if row.dwState != 5 {
             continue;
@@ -310,11 +322,12 @@ fn collect_v6_estats(
     if size == 0 {
         return;
     }
-    let mut buf = vec![0u8; size as usize];
+    let mut buf = vec![0u8; (size as usize).saturating_add(1024)];
+    let mut cap = buf.len() as u32;
     if unsafe {
         GetExtendedTcpTable(
             buf.as_mut_ptr().cast(),
-            &mut size,
+            &mut cap,
             0,
             AF_INET6 as u32,
             TCP_TABLE_OWNER_PID_ALL,
@@ -325,14 +338,24 @@ fn collect_v6_estats(
         return;
     }
 
-    let table = unsafe { &*(buf.as_ptr().cast::<MIB_TCP6TABLE_OWNER_PID>()) };
-    let rows =
-        unsafe { std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize) };
+    let table_offset = offset_of!(MIB_TCP6TABLE_OWNER_PID, table);
+    if buf.len() < size_of::<u32>() || buf.len() < table_offset {
+        return;
+    }
+    let count = (u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize)
+        .min((buf.len() - table_offset) / size_of::<MIB_TCP6ROW_OWNER_PID>());
     let rw = TCP_ESTATS_DATA_RW_v0 {
-        EnableCollection: true,
+        EnableCollection: 1,
     };
 
-    for row in rows {
+    for idx in 0..count {
+        let row = unsafe {
+            ptr::read_unaligned(
+                buf.as_ptr()
+                    .add(table_offset + idx * size_of::<MIB_TCP6ROW_OWNER_PID>())
+                    .cast::<MIB_TCP6ROW_OWNER_PID>(),
+            )
+        };
         if row.dwState != 5 {
             continue;
         }

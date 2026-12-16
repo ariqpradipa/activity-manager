@@ -2,13 +2,15 @@
 //! and `GetExtendedUdpTable` (IPv4 & IPv6, 100% unprivileged, zero subprocesses).
 
 use std::collections::{HashMap, HashSet};
+use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ptr;
 
-use windows_sys::Win32::Foundation::NO_ERROR;
+use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
-    MIB_UDP6TABLE_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+    MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDP6TABLE_OWNER_PID,
+    MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
@@ -94,11 +96,9 @@ fn collect_all_windows_sockets(
 
     // TCP IPv4
     if let Some(buf) = fetch_tcp_table(AF_INET as u32) {
-        let table = unsafe { &*(buf.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>()) };
-        let rows = unsafe {
-            std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize)
-        };
-        for row in rows {
+        for row in
+            read_mib_rows::<MIB_TCPROW_OWNER_PID>(&buf, offset_of!(MIB_TCPTABLE_OWNER_PID, table))
+        {
             if filter_pid.is_some_and(|p| p != row.dwOwningPid) {
                 continue;
             }
@@ -124,11 +124,9 @@ fn collect_all_windows_sockets(
 
     // TCP IPv6
     if let Some(buf) = fetch_tcp_table(AF_INET6 as u32) {
-        let table = unsafe { &*(buf.as_ptr().cast::<MIB_TCP6TABLE_OWNER_PID>()) };
-        let rows = unsafe {
-            std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize)
-        };
-        for row in rows {
+        for row in
+            read_mib_rows::<MIB_TCP6ROW_OWNER_PID>(&buf, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))
+        {
             if filter_pid.is_some_and(|p| p != row.dwOwningPid) {
                 continue;
             }
@@ -154,11 +152,9 @@ fn collect_all_windows_sockets(
 
     // UDP IPv4
     if let Some(buf) = fetch_udp_table(AF_INET as u32) {
-        let table = unsafe { &*(buf.as_ptr().cast::<MIB_UDPTABLE_OWNER_PID>()) };
-        let rows = unsafe {
-            std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize)
-        };
-        for row in rows {
+        for row in
+            read_mib_rows::<MIB_UDPROW_OWNER_PID>(&buf, offset_of!(MIB_UDPTABLE_OWNER_PID, table))
+        {
             if filter_pid.is_some_and(|p| p != row.dwOwningPid) {
                 continue;
             }
@@ -185,11 +181,9 @@ fn collect_all_windows_sockets(
 
     // UDP IPv6
     if let Some(buf) = fetch_udp_table(AF_INET6 as u32) {
-        let table = unsafe { &*(buf.as_ptr().cast::<MIB_UDP6TABLE_OWNER_PID>()) };
-        let rows = unsafe {
-            std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize)
-        };
-        for row in rows {
+        for row in
+            read_mib_rows::<MIB_UDP6ROW_OWNER_PID>(&buf, offset_of!(MIB_UDP6TABLE_OWNER_PID, table))
+        {
             if filter_pid.is_some_and(|p| p != row.dwOwningPid) {
                 continue;
             }
@@ -217,6 +211,27 @@ fn collect_all_windows_sockets(
     out
 }
 
+fn read_mib_rows<T: Copy>(buf: &[u8], table_offset: usize) -> Vec<T> {
+    if buf.len() < size_of::<u32>() || buf.len() < table_offset {
+        return Vec::new();
+    }
+    let count = u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+    let max_fit = (buf.len() - table_offset) / size_of::<T>();
+    let n = count.min(max_fit);
+    let mut rows = Vec::with_capacity(n);
+    for i in 0..n {
+        let row = unsafe {
+            ptr::read_unaligned(
+                buf.as_ptr()
+                    .add(table_offset + i * size_of::<T>())
+                    .cast::<T>(),
+            )
+        };
+        rows.push(row);
+    }
+    rows
+}
+
 fn fetch_tcp_table(af: u32) -> Option<Vec<u8>> {
     let mut size: u32 = 0;
     unsafe {
@@ -232,19 +247,33 @@ fn fetch_tcp_table(af: u32) -> Option<Vec<u8>> {
     if size == 0 {
         return None;
     }
-    let mut buf = vec![0u8; size as usize + 1024];
-    let mut cap = buf.len() as u32;
-    let rc = unsafe {
-        GetExtendedTcpTable(
-            buf.as_mut_ptr().cast(),
-            &mut cap,
-            0,
-            af,
-            TCP_TABLE_OWNER_PID_ALL,
-            0,
-        )
-    };
-    (rc == NO_ERROR).then_some(buf)
+    let mut cap = (size as usize).saturating_add(1024);
+    for _ in 0..3 {
+        let mut buf = vec![0u8; cap];
+        let mut len = buf.len() as u32;
+        let rc = unsafe {
+            GetExtendedTcpTable(
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                0,
+                af,
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            )
+        };
+        if rc == NO_ERROR {
+            buf.truncate((len as usize).min(buf.len()));
+            return Some(buf);
+        }
+        if rc == ERROR_INSUFFICIENT_BUFFER {
+            cap = (len as usize)
+                .max(cap.saturating_mul(2))
+                .saturating_add(1024);
+            continue;
+        }
+        break;
+    }
+    None
 }
 
 fn fetch_udp_table(af: u32) -> Option<Vec<u8>> {
@@ -255,19 +284,33 @@ fn fetch_udp_table(af: u32) -> Option<Vec<u8>> {
     if size == 0 {
         return None;
     }
-    let mut buf = vec![0u8; size as usize + 1024];
-    let mut cap = buf.len() as u32;
-    let rc = unsafe {
-        GetExtendedUdpTable(
-            buf.as_mut_ptr().cast(),
-            &mut cap,
-            0,
-            af,
-            UDP_TABLE_OWNER_PID,
-            0,
-        )
-    };
-    (rc == NO_ERROR).then_some(buf)
+    let mut cap = (size as usize).saturating_add(1024);
+    for _ in 0..3 {
+        let mut buf = vec![0u8; cap];
+        let mut len = buf.len() as u32;
+        let rc = unsafe {
+            GetExtendedUdpTable(
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                0,
+                af,
+                UDP_TABLE_OWNER_PID,
+                0,
+            )
+        };
+        if rc == NO_ERROR {
+            buf.truncate((len as usize).min(buf.len()));
+            return Some(buf);
+        }
+        if rc == ERROR_INSUFFICIENT_BUFFER {
+            cap = (len as usize)
+                .max(cap.saturating_mul(2))
+                .saturating_add(1024);
+            continue;
+        }
+        break;
+    }
+    None
 }
 
 fn win_tcp_state(state: u32) -> &'static str {
