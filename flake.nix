@@ -3,10 +3,18 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+    }:
     let
       supportedSystems = [
         "x86_64-linux"
@@ -15,13 +23,24 @@
         "x86_64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+      pkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          overlays = [ rust-overlay.overlays.default ];
+        };
     in
     {
       packages = forAllSystems (
         system:
         let
-          pkgs = nixpkgs.legacyPackages.${system};
+          pkgs = pkgsFor system;
           isLinux = pkgs.stdenv.hostPlatform.isLinux;
+          rustToolchain = pkgs.rust-bin.stable.latest.default;
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = rustToolchain;
+            rustc = rustToolchain;
+          };
           compatArgs = {
             libx11 = pkgs.libx11 or pkgs.xorg.libX11;
             libxcb = pkgs.libxcb or pkgs.xorg.libxcb;
@@ -29,7 +48,10 @@
           };
           activity-manager-bin = pkgs.callPackage ./nix/package-bin.nix compatArgs;
           activity-manager =
-            if isLinux then pkgs.callPackage ./nix/package.nix compatArgs else activity-manager-bin;
+            if isLinux then
+              pkgs.callPackage ./nix/package.nix (compatArgs // { inherit rustPlatform; })
+            else
+              activity-manager-bin;
         in
         {
           inherit activity-manager activity-manager-bin;
@@ -58,7 +80,14 @@
       devShells = forAllSystems (
         system:
         let
-          pkgs = nixpkgs.legacyPackages.${system};
+          pkgs = pkgsFor system;
+          rustDevToolchain = pkgs.rust-bin.stable.latest.default.override {
+            extensions = [
+              "clippy"
+              "rust-src"
+              "rustfmt"
+            ];
+          };
           linuxLibs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             pkgs.fontconfig
             pkgs.freetype
@@ -72,12 +101,9 @@
         in
         {
           default = pkgs.mkShell {
-            nativeBuildInputs = with pkgs; [
-              cargo
-              clippy
-              pkg-config
-              rustc
-              rustfmt
+            nativeBuildInputs = [
+              rustDevToolchain
+              pkgs.pkg-config
             ];
 
             buildInputs = linuxLibs;

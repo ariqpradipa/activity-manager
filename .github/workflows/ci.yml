@@ -104,7 +104,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -123,7 +122,7 @@ jobs:
         uses: DeterminateSystems/determinate-nix-action@v3
 
       - name: Set up Magic Nix Cache
-        uses: DeterminateSystems/magic-nix-cache-action@v2
+        uses: DeterminateSystems/magic-nix-cache-action@v15
 
       - name: Check flake schema and outputs
         run: nix flake check --no-build
