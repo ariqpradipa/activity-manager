@@ -1,6 +1,6 @@
 [package]
 name = "activity-manager"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "Next-generation native cross-platform Activity Monitor for macOS, Linux, and Windows built with Rust and GPUI"
 license = "GPL-3.0-or-later"
