@@ -153,7 +153,7 @@ Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
 Installed-Size: ${INSTALLED_KB}
-Depends: libc6, libfontconfig1, libfreetype6, libxkbcommon0, libvulkan1, libwayland-client0 | libx11-6
+Depends: libc6, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libvulkan1, libwayland-client0 | libx11-6
 Maintainer: Ariq Pradipa Santoso <ariq.pradipa@outlook.com>
 Homepage: https://github.com/ariqpradipa/activity-manager
 Description: Next-generation native GPU-accelerated Activity Monitor
@@ -193,7 +193,7 @@ Summary:        Next-generation native GPU-accelerated Activity Monitor
 License:        MIT
 URL:            https://github.com/ariqpradipa/activity-manager
 AutoReqProv:    no
-Requires:       fontconfig, freetype, libxkbcommon, vulkan-loader
+Requires:       fontconfig, freetype, libxkbcommon, libxkbcommon-x11, libxcb, vulkan-loader
 
 %description
 Activity Manager is a fast, low-overhead native system monitor built with

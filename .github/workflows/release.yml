@@ -161,7 +161,7 @@ jobs:
             pkg-config \
             rpm \
             libwayland-dev \
-            libxkbcommon-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb1-dev \
             libx11-dev \
             libfontconfig1-dev \
