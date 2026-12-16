@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Activity Manager
+GenericName=System Monitor
+Comment=Fast, native GPU-accelerated system monitor for Linux
+Exec=activity-manager
+Icon=dev.activitymanager.ActivityManager
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=system;monitor;process;cpu;memory;gpu;network;disk;ports;task;
+StartupNotify=true
+StartupWMClass=dev.activitymanager.ActivityManager

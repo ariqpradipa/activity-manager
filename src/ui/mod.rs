@@ -1,0 +1,13 @@
+pub mod app_view;
+pub mod charts;
+pub mod chrome;
+pub mod confirm_modal;
+pub mod inspector_panel;
+pub mod performance_view;
+pub mod ports_view;
+pub mod process_table;
+pub mod search_input;
+pub mod sidebar;
+pub mod state;
+pub mod theme;
+pub mod titlebar;

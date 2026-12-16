@@ -1,0 +1,61 @@
+[package]
+name = "activity-manager"
+version = "0.1.0"
+edition = "2024"
+description = "Next-generation native cross-platform Activity Monitor for macOS, Linux, and Windows built with Rust and GPUI"
+license = "MIT"
+readme = "README.md"
+
+[lib]
+name = "activity_manager"
+path = "src/lib.rs"
+
+[[bin]]
+name = "activity-manager"
+path = "src/main.rs"
+
+[[bench]]
+name = "collector_bench"
+harness = false
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+unicode-segmentation = "1.12"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_SystemInformation",
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
