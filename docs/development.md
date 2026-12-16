@@ -57,7 +57,9 @@ A separate steady-state GUI measurement at a one-second refresh interval recorde
 
 ## Packaging and releases
 
-The platform scripts build a [macOS app and disk image](../scripts/bundle-app.sh), [Linux packages](../scripts/package-linux.sh) and a [Windows ZIP](../scripts/package-windows.ps1). The [release workflow](../.github/workflows/release.yml) targets x86-64 and ARM64 on each OS and publishes checksums and build provenance alongside the downloads.
+The platform scripts build a [macOS app and disk image](../scripts/bundle-app.sh), [Linux packages](../scripts/package-linux.sh) and a [Windows ZIP](../scripts/package-windows.ps1). The [release workflow](../.github/workflows/release.yml) targets x86-64 and ARM64 on each OS, publishes checksums and SLSA build provenance alongside the downloads, and updates the [Homebrew Cask](../Casks/activity-manager.rb) automatically on stable releases.
+
+Optional macOS Developer ID signing and Apple notarization activate automatically in the release workflow when these repository secrets are configured: `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD`. Without them, CI falls back to ad-hoc signing.
 
 To prepare a release, start with a clean working tree and substitute the intended version below. [The release script](../scripts/release.sh) updates the Cargo files, runs checks, commits the version change and creates an annotated tag.
 

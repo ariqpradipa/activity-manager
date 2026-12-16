@@ -168,7 +168,11 @@ if [[ "$BUILD_DMG" -eq 1 ]]; then
     if [[ -n "${SIGN_IDENTITY:-}" ]]; then
         codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
         if [[ -n "${NOTARIZE_PROFILE:-}" ]]; then
-            xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARIZE_PROFILE" --wait
+            NOTARY_ARGS=(--keychain-profile "$NOTARIZE_PROFILE" --wait)
+            if [[ -n "${NOTARIZE_KEYCHAIN:-}" ]]; then
+                NOTARY_ARGS+=(--keychain "$NOTARIZE_KEYCHAIN")
+            fi
+            xcrun notarytool submit "$DMG_PATH" "${NOTARY_ARGS[@]}"
             xcrun stapler staple "$DMG_PATH"
         fi
     fi

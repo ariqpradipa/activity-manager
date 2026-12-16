@@ -117,6 +117,46 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      - name: Configure optional Apple Developer ID signing & notarization
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$P12_BASE64" || -z "$SIGN_IDENTITY" ]]; then
+            echo "Apple Developer ID secrets not configured; using ad-hoc signing."
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+
+          printf '%s' "$P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          rm -f "$CERT_PATH"
+
+          echo "SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
+
+          if [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
+            xcrun notarytool store-credentials "ci-notary" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --keychain "$KEYCHAIN_PATH"
+            echo "NOTARIZE_PROFILE=ci-notary" >> "$GITHUB_ENV"
+            echo "NOTARIZE_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          fi
+
       - name: Package macOS .app & .dmg
         run: |
           chmod +x scripts/bundle-app.sh
@@ -127,6 +167,14 @@ jobs:
             --dmg \
             --skip-build
           ls -lh dist/
+
+      - name: Clean up temporary signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          if [[ -f "$RUNNER_TEMP/app-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          fi
 
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v7
@@ -304,6 +352,14 @@ jobs:
               | **Linux** (Arch / NixOS / Portable) | x86_64 / ARM64 | `Activity-Manager-{ver}-linux-x86_64.tar.gz` · `Activity-Manager-{ver}-linux-arm64.tar.gz` |
               | **Windows 10 / 11** | x86_64 / ARM64 | `Activity-Manager-{ver}-windows-x86_64.zip` · `Activity-Manager-{ver}-windows-arm64.zip` |
 
+              ### Homebrew (macOS)
+              ```bash
+              brew tap ariqpradipa/activity-manager https://github.com/ariqpradipa/activity-manager
+              # Homebrew 7+ requires trusting third-party taps once:
+              brew trust --tap ariqpradipa/activity-manager
+              brew install --cask ariqpradipa/activity-manager/activity-manager
+              ```
+
               ### Verify Checksums
               ```bash
               sha256sum -c SHA256SUMS.txt --ignore-missing
@@ -330,3 +386,29 @@ jobs:
             release-assets/*.rpm
             release-assets/*.zip
             release-assets/SHA256SUMS.txt
+
+      - name: Checkout main for Homebrew Cask update
+        if: needs.prepare.outputs.draft != 'true' && needs.prepare.outputs.prerelease != 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: repo-main
+
+      - name: Update Homebrew Cask for released version
+        if: needs.prepare.outputs.draft != 'true' && needs.prepare.outputs.prerelease != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ needs.prepare.outputs.version }}"
+          ARM64_SHA="$(awk -v f="Activity-Manager-${VER}-macos-arm64.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
+          X86_64_SHA="$(awk -v f="Activity-Manager-${VER}-macos-x86_64.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
+          cd repo-main
+          chmod +x scripts/update-homebrew-cask.sh
+          ./scripts/update-homebrew-cask.sh "$VER" "$ARM64_SHA" "$X86_64_SHA"
+          if ! git diff --quiet Casks/activity-manager.rb; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Casks/activity-manager.rb
+            git commit -m "chore(homebrew): update cask to v${VER} [skip ci]"
+            git push origin HEAD:main
+          fi

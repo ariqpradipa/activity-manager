@@ -34,9 +34,20 @@ Choose the package for your OS and processor from [GitHub Releases](https://gith
 
 | Platform | Installation |
 | --- | --- |
-| **macOS** | Open the `.dmg` for Apple silicon or Intel and drag Activity Manager to Applications. |
+| **macOS** | Install with Homebrew Cask (below), or open the `.dmg` for Apple silicon or Intel and drag Activity Manager to Applications. |
 | **Linux** | Install the `.deb` or `.rpm` with your package manager. For the portable `.tar.gz`, extract it and run `./activity-manager`. The included `./install.sh` adds a desktop entry under `~/.local`. |
 | **Windows 10 and 11** | Extract the `.zip` and launch `Activity Manager.exe`. |
+
+### Homebrew (macOS)
+
+```bash
+brew tap ariqpradipa/activity-manager https://github.com/ariqpradipa/activity-manager
+# Homebrew 7+ requires trusting third-party taps once before installing:
+brew trust --tap ariqpradipa/activity-manager
+brew install --cask ariqpradipa/activity-manager/activity-manager
+```
+
+> **macOS Gatekeeper note:** Pre-built releases are currently ad-hoc signed rather than Apple-notarized, so macOS will ask you to allow the app once on first launch under **System Settings → Privacy & Security → Open Anyway**. Every release includes `SHA256SUMS.txt` and GitHub SLSA build provenance attestations (`gh attestation verify Activity-Manager-<ver>-macos-arm64.dmg --owner ariqpradipa`), or you can [build locally from source](#build-from-source) with `./scripts/bundle-app.sh` (locally compiled apps do not trigger Gatekeeper).
 
 ### Three ways to investigate
 
