@@ -314,7 +314,7 @@ jobs:
           cat release-body.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: Activity Manager ${{ needs.prepare.outputs.tag }}
