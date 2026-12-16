@@ -32,7 +32,7 @@ jobs:
       draft: ${{ steps.meta.outputs.draft }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust (rustfmt)
         uses: dtolnay/rust-toolchain@stable
@@ -96,7 +96,7 @@ jobs:
             target: x86_64-apple-darwin
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Ensure Xcode Metal toolchain is available
         run: |
@@ -129,7 +129,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-macos-${{ matrix.arch }}
           path: dist/*.dmg
@@ -151,7 +151,7 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Linux build & packaging dependencies
         run: |
@@ -193,7 +193,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload Linux packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-linux-${{ matrix.arch }}
           path: |
@@ -218,7 +218,7 @@ jobs:
             runner: windows-11-arm
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust toolchain (${{ matrix.target }})
         uses: dtolnay/rust-toolchain@stable
@@ -245,7 +245,7 @@ jobs:
           Get-ChildItem dist
 
       - name: Upload Windows archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-windows-${{ matrix.arch }}
           path: dist/*.zip
@@ -261,7 +261,7 @@ jobs:
       attestations: write
     steps:
       - name: Download all platform artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: release-assets
@@ -276,7 +276,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Generate SLSA build provenance attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             release-assets/*.dmg
@@ -314,7 +314,7 @@ jobs:
           cat release-body.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: Activity Manager ${{ needs.prepare.outputs.tag }}
