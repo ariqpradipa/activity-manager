@@ -10,8 +10,11 @@ use crate::system::process::{ProcessInfo, ProcessStatus};
 
 use super::app_view::ActivityManagerView;
 use super::charts::area_chart;
+use super::icons::{Icon, icon, process_icon};
 use super::state::InspectorTab;
 use super::theme::Theme;
+
+pub(super) const INSPECTOR_WIDTH: f32 = 356.;
 
 pub fn render_inspector_panel(
     view: &ActivityManagerView,
@@ -23,7 +26,7 @@ pub fn render_inspector_panel(
         .and_then(|pid| view.snapshot.processes.iter().find(|p| p.pid == pid));
 
     div()
-        .w(px(356.0))
+        .w(px(INSPECTOR_WIDTH))
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -49,13 +52,31 @@ pub fn render_inspector_panel(
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.0))
                         .text_color(theme.text_muted)
                         .child("Select any process to inspect live CPU, memory, open files, sockets, and actions."),
                 )
                 .into_any_element(),
             Some(proc) => render_selected_inspector(view, proc, theme, cx).into_any_element(),
         })
+}
+
+fn copy_pid(pid: u32, theme: Theme, cx: &mut Context<ActivityManagerView>) -> impl IntoElement {
+    div()
+        .id("insp-copy-pid")
+        .flex()
+        .items_center()
+        .gap_1()
+        .cursor_pointer()
+        .text_color(theme.text_secondary)
+        .hover(|s| s.text_color(theme.accent))
+        .tooltip(super::chrome::hint("Copy PID", theme))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(pid.to_string()));
+            this.show_toast(format!("Copied PID {pid}"), false, cx);
+        }))
+        .child(format!("PID {pid}"))
+        .child(icon(Icon::Restore, 13., theme.text_muted))
 }
 
 fn render_selected_inspector(
@@ -92,18 +113,19 @@ fn render_selected_inspector(
                     div()
                         .flex()
                         .flex_row()
-                        .items_start()
-                        .justify_between()
+                        .items_center()
+                        .child(process_icon(proc, 36., theme))
                         .gap_2()
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
+                                .flex_1()
                                 .overflow_hidden()
                                 .child(
                                     div()
-                                        .text_size(px(14.5))
+                                        .text_size(px(16.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -117,7 +139,7 @@ fn render_selected_inspector(
                                         .gap_1p5()
                                         .text_size(px(11.0))
                                         .text_color(theme.text_muted)
-                                        .child(format!("PID {pid}"))
+                                        .child(copy_pid(pid, theme, cx))
                                         .child("·")
                                         .child(format!("PPID {}", proc.ppid))
                                         .child("·")
@@ -135,10 +157,9 @@ fn render_selected_inspector(
                                 .hover(|s| s.bg(theme.badge_bg).text_color(theme.text_primary))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.inspector_open = false;
-                                    cx.notify();
+                                    this.toggle_inspector_panel(cx);
                                 }))
-                                .child("×"),
+                                .child(icon(Icon::Close,16.,theme.text_secondary)),
                         ),
                 )
                 // Identity badges
@@ -181,7 +202,7 @@ fn render_selected_inspector(
                         .pt_0p5()
                         .child(action_btn(
                             "insp-quit",
-                            "Quit",
+                            if cfg!(windows) { "End Task" } else { "Quit" },
                             safety == SafetyTier::Blocked,
                             false,
                             theme,
@@ -202,7 +223,7 @@ fn render_selected_inspector(
                         ))
                         .child(action_btn(
                             "insp-force-quit",
-                            "Force Quit",
+                            if cfg!(windows) { "Force End" } else { "Force Quit" },
                             safety == SafetyTier::Blocked,
                             true,
                             theme,
@@ -223,7 +244,7 @@ fn render_selected_inspector(
                         ))
                         .child(action_btn(
                             "insp-pause-resume",
-                            if is_paused { "Resume" } else { "Pause" },
+                            if is_paused { "Resume" } else if cfg!(windows) { "Suspend" } else { "Pause" },
                             safety == SafetyTier::Blocked || safety == SafetyTier::SelfProcess,
                             false,
                             theme,
@@ -257,18 +278,7 @@ fn render_selected_inspector(
                                     }
                                 }),
                             ))
-                        })
-                        .child(action_btn(
-                            "insp-copy-pid",
-                            "Copy PID",
-                            false,
-                            false,
-                            theme,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(pid.to_string()));
-                                this.show_toast(format!("Copied PID {pid}"), false, cx);
-                            }),
-                        )),
+                        }),
                 ),
         )
         // Sub-tabs
@@ -357,7 +367,7 @@ fn render_selected_inspector(
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.0))
                                     .text_color(theme.text_primary)
                                     .child(g.summary),
                             ),
@@ -580,12 +590,23 @@ fn render_overview_tab(
                         .unwrap_or_else(|| "—".into()),
                 ),
                 (
-                    "Open Descriptors",
+                    if cfg!(windows) {
+                        "Handles"
+                    } else {
+                        "Open Descriptors"
+                    },
                     proc.open_fds
                         .map(|f| f.to_string())
                         .unwrap_or_else(|| "—".into()),
                 ),
-                ("Nice Priority", proc.nice.to_string()),
+                (
+                    if cfg!(windows) {
+                        "Priority"
+                    } else {
+                        "Nice Priority"
+                    },
+                    proc.nice.to_string(),
+                ),
             ],
             theme,
         ))
@@ -653,13 +674,31 @@ fn render_overview_tab(
         ))
         .when_some(details, |el, d| {
             el.child(kv_section(
-                "Descriptor Summary",
-                vec![
-                    ("Files (vnode)", d.fd_breakdown.files.to_string()),
-                    ("Sockets", d.fd_breakdown.sockets.to_string()),
-                    ("Pipes", d.fd_breakdown.pipes.to_string()),
-                    ("Kqueues", d.fd_breakdown.kqueues.to_string()),
-                ],
+                if cfg!(windows) {
+                    "Handle Summary"
+                } else {
+                    "Descriptor Summary"
+                },
+                if cfg!(windows) {
+                    vec![
+                        ("Sockets", d.fd_breakdown.sockets.to_string()),
+                        ("Other handles", d.fd_breakdown.other.to_string()),
+                    ]
+                } else {
+                    vec![
+                        ("Files", d.fd_breakdown.files.to_string()),
+                        ("Sockets", d.fd_breakdown.sockets.to_string()),
+                        ("Pipes", d.fd_breakdown.pipes.to_string()),
+                        (
+                            if cfg!(target_os = "linux") {
+                                "Anonymous inodes"
+                            } else {
+                                "Kqueues"
+                            },
+                            d.fd_breakdown.kqueues.to_string(),
+                        ),
+                    ]
+                },
                 theme,
             ))
         })
@@ -672,7 +711,7 @@ fn render_files_sockets_tab(
 ) -> impl IntoElement {
     let Some(d) = details else {
         return div()
-            .text_size(px(11.5))
+            .text_size(px(12.0))
             .text_color(theme.text_muted)
             .child("Loading descriptors...")
             .into_any_element();
@@ -690,7 +729,7 @@ fn render_files_sockets_tab(
                 .items_center()
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(format!("Sockets ({})", d.sockets.len())),
@@ -756,36 +795,41 @@ fn render_files_sockets_tab(
                 }))
                 .into_any_element()
         })
-        .child(
-            div()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_primary)
-                .child(format!("Open Files ({})", d.open_files.len())),
-        )
-        .child(if d.open_files.is_empty() {
-            div()
-                .text_size(px(11.0))
-                .text_color(theme.text_muted)
-                .child("No readable open file paths.")
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(d.open_files.iter().take(60).map(|f| {
-                    div()
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(theme.surface_bg)
-                        .text_size(px(10.5))
-                        .text_color(theme.text_secondary)
-                        .truncate()
-                        .child(f.clone())
-                }))
-                .into_any_element()
+        .when(cfg!(windows), |el| {
+            el.child(format!("{} open handles", d.fd_breakdown.total))
+        })
+        .when(!cfg!(windows), |el| {
+            el.child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child(format!("Open Files ({})", d.open_files.len())),
+            )
+            .child(if d.open_files.is_empty() {
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child("No readable open file paths.")
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(d.open_files.iter().take(60).map(|f| {
+                        div()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(theme.surface_bg)
+                            .text_size(px(10.5))
+                            .text_color(theme.text_secondary)
+                            .truncate()
+                            .child(f.clone())
+                    }))
+                    .into_any_element()
+            })
         })
         .into_any_element()
 }
@@ -815,7 +859,7 @@ fn render_args_env_tab(
                         .items_center()
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child("Executable Path"),
@@ -860,7 +904,7 @@ fn render_args_env_tab(
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Working Directory"),
@@ -883,7 +927,7 @@ fn render_args_env_tab(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Command Line"),
@@ -913,7 +957,7 @@ fn render_args_env_tab(
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(format!("Environment ({})", d.env.len())),
@@ -952,7 +996,7 @@ fn render_lineage_tab(
 ) -> impl IntoElement {
     let Some(d) = details else {
         return div()
-            .text_size(px(11.5))
+            .text_size(px(12.0))
             .text_color(theme.text_muted)
             .child("Loading hierarchy...")
             .into_any_element();
@@ -969,7 +1013,7 @@ fn render_lineage_tab(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Parent Chain"),
@@ -1003,7 +1047,7 @@ fn render_lineage_tab(
                                 .flex()
                                 .flex_row()
                                 .justify_between()
-                                .text_size(px(11.5))
+                                .text_size(px(12.0))
                                 .child(
                                     div()
                                         .text_color(theme.text_primary)
@@ -1025,7 +1069,7 @@ fn render_lineage_tab(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(format!("Child Processes ({})", d.children.len())),
@@ -1059,7 +1103,7 @@ fn render_lineage_tab(
                                 .flex()
                                 .flex_row()
                                 .justify_between()
-                                .text_size(px(11.5))
+                                .text_size(px(12.0))
                                 .child(
                                     div()
                                         .text_color(theme.text_primary)
@@ -1083,19 +1127,19 @@ fn kv_section(
     theme: Theme,
 ) -> impl IntoElement {
     div()
-        .p_2p5()
-        .rounded_lg()
-        .bg(theme.surface_bg)
-        .border_1()
-        .border_color(theme.border_subtle)
+        .px_1()
+        .py_2()
+        .border_t_1()
+        .border_color(theme.border)
         .flex()
         .flex_col()
         .gap_1p5()
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(13.))
+                .pb_1()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
+                .text_color(theme.text_primary)
                 .child(title),
         )
         .children(rows.into_iter().map(|(k, v)| {
@@ -1104,7 +1148,7 @@ fn kv_section(
                 .flex_row()
                 .justify_between()
                 .items_center()
-                .text_size(px(11.5))
+                .text_size(px(12.0))
                 .child(div().text_color(theme.text_secondary).child(k))
                 .child(
                     div()
@@ -1137,8 +1181,17 @@ fn action_btn(
 ) -> impl IntoElement {
     let base = div()
         .id(id)
-        .px_2p5()
-        .py_1()
+        .when(id == "insp-reveal", |el| {
+            el.tooltip(super::chrome::hint(
+                PLATFORM_META.reveal_action_label,
+                theme,
+            ))
+        })
+        .flex_1()
+        .flex()
+        .justify_center()
+        .whitespace_nowrap()
+        .py_1p5()
         .rounded_md()
         .border_1()
         .text_size(px(11.0))

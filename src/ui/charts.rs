@@ -10,7 +10,7 @@ use gpui::{
 use super::theme::Theme;
 
 /// Renders a crisp GPU-accelerated single-series area + line chart (used for Memory, GPU,
-/// sidebar mini-sparklines, and per-process live history).
+/// overview sparklines, and per-process live history).
 pub fn area_chart(
     data: &VecDeque<f32>,
     max_val: f32,
@@ -47,7 +47,7 @@ pub fn area_chart(
     )
 }
 
-/// Renders a GPU-accelerated dual-series area + line chart (used for CPU User/System,
+/// Renders a GPU-accelerated dual-series area + line chart (used for CPU Total/System,
 /// Disk Read/Write, Network Down/Up).
 pub fn dual_area_chart(
     primary: &VecDeque<f32>,
@@ -111,11 +111,11 @@ fn paint_series(
     fill_area: bool,
     window: &mut Window,
 ) {
-    if values.len() < 2 {
+    let Some(&latest) = values.last() else {
         return;
-    }
+    };
 
-    let pad_y = 2.0f32;
+    let pad_y = 3.0f32;
     let usable_h = (f32::from(bounds.size.height) - pad_y * 2.0).max(1.0);
     let width = f32::from(bounds.size.width);
     let ox = f32::from(bounds.origin.x);
@@ -123,6 +123,25 @@ fn paint_series(
     let bottom_y = oy + f32::from(bounds.size.height);
 
     let count = values.len();
+    // Mark the current sample, including the first frame before history accumulates.
+    let end = point(
+        px(ox + width),
+        px(oy + pad_y + usable_h * (1. - (latest / max_val).clamp(0., 1.))),
+    );
+    let marker = |window: &mut Window| {
+        let radius = px(if stroke_width >= 1.7 { 2.6 } else { 2. });
+        window.paint_quad(
+            fill(
+                Bounds::new(end - point(radius, radius), size(radius * 2., radius * 2.)),
+                color,
+            )
+            .corner_radii(radius),
+        );
+    };
+    if count == 1 {
+        marker(window);
+        return;
+    }
     let dx = width / (count - 1) as f32;
 
     let mut pts: Vec<Point<Pixels>> = Vec::with_capacity(count);
@@ -161,6 +180,7 @@ fn paint_series(
     if let Ok(path) = stroke.build() {
         window.paint_path(path, color);
     }
+    marker(window);
 }
 
 /// Renders a horizontal segmented stacked bar (used for Memory composition: App / Wired / Compressed / Cached).

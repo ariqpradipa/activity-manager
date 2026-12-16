@@ -28,16 +28,16 @@ use crate::system::{HistorySeries, SystemCollector, SystemSnapshot};
 
 use super::chrome::{render_footer, render_toast, render_verdict_banner};
 use super::confirm_modal::render_confirm_modal;
-use super::inspector_panel::render_inspector_panel;
+use super::inspector_panel::{INSPECTOR_WIDTH, render_inspector_panel};
 use super::performance_view::render_performance_view;
 use super::ports_view::render_ports_view;
 use super::process_table::render_processes_workspace;
 use super::search_input::{SearchInput, SearchInputEvent};
-use super::sidebar::render_sidebar;
 use super::state::{
     ColumnResizeDrag, ColumnWidths, InspectorTab, NavSection, PendingSignalConfirm, PerfTab,
     PortsSubTab, RefreshCadence, ResizableColumn, ToastNotice,
 };
+use super::telemetry::render_telemetry;
 use super::theme::{Theme, ThemePreference};
 use super::titlebar::render_titlebar;
 
@@ -122,7 +122,29 @@ pub fn bind_app_keys(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
+fn interface_font(cx: &gpui::App) -> &'static str {
+    if cfg!(target_os = "linux") {
+        // GPUI expects concrete family names, not fontconfig aliases like sans-serif.
+        let names = cx.text_system().all_font_names();
+        for family in [
+            "Inter",
+            "Adwaita Sans",
+            "Cantarell",
+            "Ubuntu",
+            "Noto Sans",
+            "Liberation Sans",
+            "DejaVu Sans",
+        ] {
+            if names.iter().any(|name| name == family) {
+                return family;
+            }
+        }
+    }
+    PLATFORM_META.system_font_family
+}
+
 pub struct ActivityManagerView {
+    system_font: &'static str,
     pub focus_handle: FocusHandle,
     pub theme_pref: ThemePreference,
 
@@ -192,15 +214,9 @@ impl ActivityManagerView {
             initial_snapshot.processes.len()
         );
 
-        let search_input = cx.new(|cx| {
-            SearchInput::new(
-                "Filter processes (name, PID, user:root, cpu>10, mem>500m, net>10k, arch:arm64)...",
-                theme,
-                cx,
-            )
-        });
+        let search_input = cx.new(|cx| SearchInput::new("Search name, PID, cpu>10", theme, cx));
         let ports_search_input =
-            cx.new(|cx| SearchInput::new("Filter port, address, or process...", theme, cx));
+            cx.new(|cx| SearchInput::new("Search port, address, process…", theme, cx));
 
         cx.subscribe(&search_input, |this, _, event: &SearchInputEvent, cx| {
             if let SearchInputEvent::Changed(text) = event {
@@ -292,6 +308,7 @@ impl ActivityManagerView {
         });
 
         let mut view = Self {
+            system_font: interface_font(cx),
             focus_handle: cx.focus_handle(),
             theme_pref: cfg.theme_pref,
             nav: NavSection::Processes,
@@ -906,7 +923,8 @@ impl Render for ActivityManagerView {
             .flex_col()
             .bg(theme.window_bg)
             .text_color(theme.text_primary)
-            .font_family(PLATFORM_META.system_font_family)
+            .font_family(self.system_font)
+            .font_features(gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .key_context("ActivityManager")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_focus_search))
@@ -952,6 +970,16 @@ impl Render for ActivityManagerView {
             .on_action(cx.listener(Self::on_cycle_theme))
             .on_action(cx.listener(Self::on_dismiss_overlay))
             .child(render_titlebar(self, window, theme, cx))
+            .when(self.nav != NavSection::Performance, |el| {
+                el.child(render_telemetry(
+                    self,
+                    window.viewport_size().height < gpui::px(720.),
+                    window.viewport_size().width < gpui::px(1140.),
+                    theme,
+                    cx,
+                ))
+            })
+            .children(render_verdict_banner(self, theme, cx))
             .child(
                 div()
                     .flex_1()
@@ -959,7 +987,6 @@ impl Render for ActivityManagerView {
                     .overflow_hidden()
                     .flex()
                     .flex_row()
-                    .child(render_sidebar(self, theme, cx))
                     .child(
                         div()
                             .flex_1()
@@ -967,11 +994,15 @@ impl Render for ActivityManagerView {
                             .overflow_hidden()
                             .flex()
                             .flex_col()
-                            .children(render_verdict_banner(self, theme, cx))
                             .child(match self.nav {
-                                NavSection::Processes => {
-                                    render_processes_workspace(self, theme, cx).into_any_element()
-                                }
+                                NavSection::Processes => render_processes_workspace(
+                                    self,
+                                    f32::from(window.viewport_size().width)
+                                        - if show_inspector { INSPECTOR_WIDTH } else { 0. },
+                                    theme,
+                                    cx,
+                                )
+                                .into_any_element(),
                                 NavSection::Performance => {
                                     render_performance_view(self, theme, cx).into_any_element()
                                 }
@@ -984,9 +1015,17 @@ impl Render for ActivityManagerView {
                         el.child(render_inspector_panel(self, theme, cx))
                     }),
             )
-            .child(render_footer(self, theme, cx))
+            .child(render_footer(
+                self,
+                window.viewport_size().width >= gpui::px(1240.),
+                theme,
+                cx,
+            ))
             .when_some(self.toast.as_ref(), |el, toast| {
                 el.child(render_toast(toast, theme))
+            })
+            .when(cfg!(target_os = "linux"), |el| {
+                el.children(super::titlebar::resize_edges(window))
             })
             .when_some(self.pending_confirm.as_ref(), |el, pending| {
                 el.child(render_confirm_modal(pending, theme, cx))

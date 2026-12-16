@@ -93,6 +93,34 @@ impl ColumnWidths {
         }
     }
 
+    /// Apply layout space to a copy. Drag deltas remain one-to-one with the
+    /// pointer, and opening the inspector never changes a saved column width.
+    pub(super) fn for_viewport(mut self, available: f32) -> Self {
+        let extra = (available - Self::default().total_width()).max(0.).floor();
+        // Four shares for names and one for each other column. Round cumulative
+        // offsets so a one-pixel window resize doesn't make the name jump.
+        let mut previous = 0.;
+        for (i, width) in [
+            &mut self.name,
+            &mut self.pid,
+            &mut self.cpu,
+            &mut self.memory,
+            &mut self.disk,
+            &mut self.network,
+            &mut self.threads,
+            &mut self.arch,
+            &mut self.user,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let end = (extra * (i + 4) as f32 / 12.).round();
+            *width += end - previous;
+            previous = end;
+        }
+        self
+    }
+
     /// Sum of all column widths plus left/right table padding (`24px`).
     pub fn total_width(&self) -> f32 {
         self.name
@@ -179,7 +207,13 @@ impl InspectorTab {
     pub fn label(self) -> &'static str {
         match self {
             InspectorTab::Overview => "Overview",
-            InspectorTab::FilesAndSockets => "Files & Net",
+            InspectorTab::FilesAndSockets => {
+                if cfg!(windows) {
+                    "Handles"
+                } else {
+                    "Files & Net"
+                }
+            }
             InspectorTab::ArgsAndEnv => "Args & Env",
             InspectorTab::Lineage => "Lineage",
         }
@@ -244,4 +278,24 @@ pub struct PendingSignalConfirm {
 pub struct ToastNotice {
     pub message: String,
     pub is_error: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_fills_window_and_scrolls_after_resize() {
+        let widths = ColumnWidths::default();
+        for available in [604., 960., 964., 1320., 1321., 1920.] {
+            let layout = widths.for_viewport(available);
+            assert_eq!(layout.total_width(), available.max(widths.total_width()));
+            let mut custom = widths;
+            custom.set(ResizableColumn::Name, widths.name + 80.);
+            let resized = custom.for_viewport(available);
+            assert_eq!(resized.name, layout.name + 80.);
+            assert_eq!(resized.pid, layout.pid);
+            assert_eq!(custom.name, widths.name + 80.);
+        }
+    }
 }

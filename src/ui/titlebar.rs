@@ -6,11 +6,11 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use crate::model::format::{format_bytes, format_cpu_pct, format_rate};
-
 use super::app_view::{ActivityManagerView, CycleTheme};
-use super::state::{NavSection, PerfTab};
+use super::icons::{Icon, icon};
+use super::state::NavSection;
 use super::theme::Theme;
+use super::theme::ThemePreference;
 
 pub fn render_titlebar(
     view: &ActivityManagerView,
@@ -18,18 +18,16 @@ pub fn render_titlebar(
     theme: Theme,
     cx: &mut Context<ActivityManagerView>,
 ) -> impl IntoElement {
-    let snap = &view.snapshot;
-    let chip_summary = format!(
-        "{} · {}C · {}",
-        snap.cpu.topology.brand,
-        snap.cpu.topology.logical_cores,
-        format_bytes(snap.memory.total_bytes)
-    );
-
     let is_macos = cfg!(target_os = "macos");
     let is_windows = cfg!(target_os = "windows");
     let is_linux_csd = cfg!(target_os = "linux")
         && matches!(window.window_decorations(), Decorations::Client { .. });
+    let compact = window.viewport_size().width
+        < px(if is_windows || is_linux_csd {
+            1190.
+        } else {
+            1100.
+        });
     let win_controls = window.window_controls();
     let is_maximized = window.is_maximized();
 
@@ -77,18 +75,21 @@ pub fn render_titlebar(
         (Vec::new(), Vec::new())
     };
 
-    let left_padding = if is_macos { px(80.0) } else { px(12.0) };
+    let left_padding = if is_macos { px(94.0) } else { px(12.0) };
 
     div()
         .id("unified-titlebar")
-        .h(px(44.0))
+        .h(px(54.0))
         .w_full()
         .flex_shrink_0()
         .bg(theme.titlebar_bg)
         .border_b_1()
         .border_color(theme.border)
         .pl(left_padding)
-        .pr(if right_buttons.is_empty() {
+        .whitespace_nowrap()
+        .pr(if is_windows {
+            px(0.)
+        } else if right_buttons.is_empty() {
             px(12.0)
         } else {
             px(6.0)
@@ -100,7 +101,7 @@ pub fn render_titlebar(
         .gap_3()
         .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, move |ev, window, _cx| {
-            if ev.click_count >= 2 {
+            if !is_windows && ev.click_count >= 2 {
                 window.zoom_window();
             } else if is_linux_csd {
                 window.start_window_move();
@@ -111,13 +112,11 @@ pub fn render_titlebar(
                 window.show_window_menu(ev.position);
             }
         })
-        // Left: optional Linux left-aligned CSD buttons + App brand + hardware summary
         .child(
             div()
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap_2p5()
+                .gap_2()
                 .when(!left_buttons.is_empty(), |el| {
                     el.child(render_window_controls(
                         &left_buttons,
@@ -126,216 +125,186 @@ pub fn render_titlebar(
                         theme,
                     ))
                 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_baseline()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child("Activity Manager"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.text_muted)
-                                .child(chip_summary),
-                        ),
+                .child(icon(Icon::Mark, 27., theme.accent))
+                .when(!compact, |el| {
+                    el.child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Activity Manager"),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .h_full()
+                .items_center()
+                .gap(if compact { px(4.) } else { px(12.) })
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(
+                    [
+                        (NavSection::Processes, Icon::Processes, "Processes"),
+                        (NavSection::Performance, Icon::Pulse, "Performance"),
+                        (NavSection::Ports, Icon::Ports, "Ports & Sockets"),
+                    ]
+                    .into_iter()
+                    .map(|(section, glyph, title)| {
+                        let active = view.nav == section;
+                        let fg = if active {
+                            theme.accent
+                        } else {
+                            theme.text_secondary
+                        };
+                        div()
+                            .id(title)
+                            .flex()
+                            .h_full()
+                            .px_2()
+                            .items_center()
+                            .gap_2()
+                            .border_b_2()
+                            .border_color(if active {
+                                fg
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .cursor_pointer()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(fg)
+                            .hover(|s| s.bg(theme.row_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.nav = section;
+                                if section == NavSection::Ports {
+                                    this.trigger_ports_scan(cx);
+                                }
+                                cx.notify();
+                            }))
+                            .child(icon(glyph, 17., fg))
+                            .child(title)
+                            .when(
+                                !compact
+                                    && section == NavSection::Ports
+                                    && !view.ports.listening.is_empty(),
+                                |el| {
+                                    el.child(
+                                        div()
+                                            .text_color(theme.text_muted)
+                                            .text_size(px(11.))
+                                            .child(view.ports.listening.len().to_string()),
+                                    )
+                                },
+                            )
+                    }),
                 ),
         )
-        // Center: Quick-glance live hardware pills
         .child(
             div()
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap_1p5()
+                .gap_1()
+                .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(title_metric_pill(
-                    "tb-cpu",
-                    "CPU",
-                    format_cpu_pct(snap.cpu.total_pct),
-                    theme.cpu_user,
-                    theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.nav = NavSection::Performance;
-                        this.perf_tab = PerfTab::Cpu;
-                        cx.notify();
-                    }),
-                ))
-                .child(title_metric_pill(
-                    "tb-mem",
-                    "RAM",
-                    format!("{:.0}%", snap.memory.used_pct),
-                    theme.mem_app,
-                    theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.nav = NavSection::Performance;
-                        this.perf_tab = PerfTab::Memory;
-                        cx.notify();
-                    }),
-                ))
-                .child(title_metric_pill(
-                    "tb-gpu",
-                    "GPU",
-                    format!("{:.0}%", snap.gpu.primary_util_pct),
-                    theme.gpu,
-                    theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.nav = NavSection::Performance;
-                        this.perf_tab = PerfTab::Gpu;
-                        cx.notify();
-                    }),
-                ))
-                .child(title_metric_pill(
-                    "tb-net",
-                    "NET",
-                    format_rate(snap.network.rx_bps + snap.network.tx_bps),
-                    theme.net_rx,
-                    theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.nav = NavSection::Performance;
-                        this.perf_tab = PerfTab::Network;
-                        cx.notify();
-                    }),
-                )),
-        )
-        // Right: Cadence, Pause, Theme, Inspector + Windows/Linux CSD controls
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1p5()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(toolbar_btn(
-                    "tb-cadence",
-                    view.cadence.label(),
-                    false,
-                    theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.cycle_cadence(cx);
-                    }),
-                ))
-                .child(toolbar_btn(
+                .child(tool(
                     "tb-pause",
+                    if view.paused { Icon::Play } else { Icon::Pause },
                     if view.paused { "Paused" } else { "Live" },
-                    view.paused,
+                    if view.paused {
+                        theme.warning
+                    } else {
+                        theme.accent
+                    },
                     theme,
-                    cx.listener(|this, _, _, cx| {
-                        this.set_paused(!this.paused, cx);
-                    }),
+                    cx.listener(|this, _, _, cx| this.set_paused(!this.paused, cx)),
                 ))
-                .child(toolbar_btn(
+                .child(tool(
+                    "tb-cadence",
+                    Icon::Clock,
+                    view.cadence.label(),
+                    theme.text_secondary,
+                    theme,
+                    cx.listener(|this, _, _, cx| this.cycle_cadence(cx)),
+                ))
+                .child(div().w(px(1.)).h(px(18.)).mx_1().bg(theme.border))
+                .child(tool(
                     "tb-theme",
-                    view.theme_pref.label(),
-                    false,
+                    match view.theme_pref {
+                        ThemePreference::System => Icon::Auto,
+                        ThemePreference::Light => Icon::Sun,
+                        ThemePreference::Dark => Icon::Moon,
+                    },
+                    if compact { "" } else { view.theme_pref.label() },
+                    theme.text_secondary,
                     theme,
-                    cx.listener(|this, _, window, cx| {
-                        this.on_cycle_theme(&CycleTheme, window, cx);
-                    }),
+                    cx.listener(|this, _, window, cx| this.on_cycle_theme(&CycleTheme, window, cx)),
                 ))
-                .child(toolbar_btn(
+                .child(tool(
                     "tb-inspector",
-                    "Inspector",
-                    view.inspector_open,
+                    Icon::Panel,
+                    if compact { "" } else { "Inspector" },
+                    if view.inspector_open && view.nav == NavSection::Processes {
+                        theme.accent
+                    } else {
+                        theme.text_secondary
+                    },
                     theme,
                     cx.listener(|this, _, _, cx| {
+                        if this.nav != NavSection::Processes {
+                            this.nav = NavSection::Processes;
+                            this.inspector_open = false;
+                        }
                         this.toggle_inspector_panel(cx);
                     }),
                 ))
                 .when(!right_buttons.is_empty(), |el| {
-                    el.child(div().pl_1p5().child(render_window_controls(
+                    el.child(render_window_controls(
                         &right_buttons,
                         is_maximized,
                         is_windows,
                         theme,
-                    )))
+                    ))
                 }),
         )
 }
 
-fn title_metric_pill(
+fn tool(
     id: &'static str,
+    glyph: Icon,
     label: &'static str,
-    value: String,
-    dot: gpui::Hsla,
+    fg: gpui::Hsla,
     theme: Theme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    action: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
         .id(id)
+        .tooltip(super::chrome::hint(
+            match glyph {
+                Icon::Pause => "Pause live updates",
+                Icon::Play => "Resume live updates",
+                Icon::Clock => "Change refresh interval",
+                Icon::Panel => "Toggle process inspector",
+                _ => "Cycle appearance",
+            },
+            theme,
+        ))
         .px_2()
-        .py(px(3.0))
+        .h(px(30.))
         .rounded_md()
-        .bg(theme.surface_bg)
-        .border_1()
-        .border_color(theme.border_subtle)
-        .hover(|s| s.bg(theme.surface_hover))
-        .cursor_pointer()
-        .on_click(on_click)
         .flex()
-        .flex_row()
         .items_center()
         .gap_1p5()
-        .child(div().size(px(6.0)).rounded_full().bg(dot))
-        .child(
-            div()
-                .text_size(px(10.5))
-                .text_color(theme.text_muted)
-                .child(label),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_primary)
-                .child(value),
-        )
-}
-
-fn toolbar_btn(
-    id: &'static str,
-    label: &'static str,
-    active: bool,
-    theme: Theme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .px_2p5()
-        .py(px(3.5))
-        .rounded_md()
-        .bg(if active {
-            theme.accent_soft
-        } else {
-            theme.surface_bg
-        })
-        .border_1()
-        .border_color(if active {
-            theme.row_selected_border
-        } else {
-            theme.border_subtle
-        })
-        .hover(|s| if active { s } else { s.bg(theme.surface_hover) })
-        .text_size(px(11.0))
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(if active {
-            theme.accent
-        } else {
-            theme.text_secondary
-        })
+        .when(id == "tb-pause", |el| el.bg(Theme::with_alpha(fg, 0.11)))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
         .cursor_pointer()
-        .on_click(on_click)
-        .child(label)
+        .hover(|s| s.bg(theme.surface_hover))
+        .active(|s| s.bg(theme.surface_active))
+        .on_click(action)
+        .child(icon(glyph, 16., fg))
+        .when(!label.is_empty(), |el| el.child(label))
 }
 
 fn render_window_controls(
@@ -348,22 +317,33 @@ fn render_window_controls(
         .flex()
         .flex_row()
         .items_center()
-        .gap_0p5()
+        .flex_shrink_0()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(!is_windows, |el| el.gap_1p5().mx_1())
         .children(buttons.iter().copied().map(|btn| {
             let (glyph, area, is_close) = match btn {
-                WindowButton::Minimize => ("─", WindowControlArea::Min, false),
+                WindowButton::Minimize => (Icon::Minimize, WindowControlArea::Min, false),
                 WindowButton::Maximize => (
-                    if is_maximized { "❐" } else { "□" },
+                    if is_maximized {
+                        Icon::Restore
+                    } else {
+                        Icon::Maximize
+                    },
                     WindowControlArea::Max,
                     false,
                 ),
-                WindowButton::Close => ("×", WindowControlArea::Close, true),
+                WindowButton::Close => (Icon::Close, WindowControlArea::Close, true),
             };
             div()
                 .id(btn.id())
-                .w(px(30.0))
-                .h(px(26.0))
-                .rounded_md()
+                .group(btn.id())
+                .when(is_windows, |el| el.w(px(46.)).h(px(53.)))
+                .when(!is_windows, |el| {
+                    el.size(px(29.))
+                        .rounded_full()
+                        .when(is_close, |el| el.bg(theme.surface_bg))
+                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -387,6 +367,111 @@ fn render_window_controls(
                         }
                     }
                 })
-                .child(glyph)
+                .child(
+                    icon(
+                        glyph,
+                        if is_windows { 18. } else { 16. },
+                        theme.text_secondary,
+                    )
+                    .group_hover(btn.id(), |s| {
+                        s.text_color(if is_close {
+                            theme.text_on_accent
+                        } else {
+                            theme.text_primary
+                        })
+                    }),
+                )
         }))
+}
+
+/// The compositor owns resizing on server-decorated Linux windows. With client
+/// decorations, hand edge drags to the compositor and leave tiled edges alone.
+pub(super) fn resize_edges(window: &Window) -> Vec<gpui::Div> {
+    use gpui::{CursorStyle as Cursor, ResizeEdge as Edge};
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return Vec::new();
+    };
+    if window.is_maximized() || window.is_fullscreen() {
+        return Vec::new();
+    }
+    let size = window.viewport_size();
+    let (w, h) = (size.width, size.height);
+    let (zero, edge, corner) = (px(0.), px(4.), px(9.));
+    let mut handles = Vec::with_capacity(8);
+    let mut add = |direction, cursor, x, y, width, height| {
+        handles.push(
+            div()
+                .absolute()
+                .left(x)
+                .top(y)
+                .w(width)
+                .h(height)
+                .occlude()
+                .cursor(cursor)
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.start_window_resize(direction);
+                }),
+        );
+    };
+    if !tiling.left {
+        add(Edge::Left, Cursor::ResizeLeftRight, zero, zero, edge, h);
+    }
+    if !tiling.right {
+        add(
+            Edge::Right,
+            Cursor::ResizeLeftRight,
+            w - edge,
+            zero,
+            edge,
+            h,
+        );
+    }
+    if !tiling.top {
+        add(Edge::Top, Cursor::ResizeUpDown, zero, zero, w, edge);
+        if !tiling.left {
+            add(
+                Edge::TopLeft,
+                Cursor::ResizeUpLeftDownRight,
+                zero,
+                zero,
+                corner,
+                corner,
+            );
+        }
+        if !tiling.right {
+            add(
+                Edge::TopRight,
+                Cursor::ResizeUpRightDownLeft,
+                w - corner,
+                zero,
+                corner,
+                corner,
+            );
+        }
+    }
+    if !tiling.bottom {
+        add(Edge::Bottom, Cursor::ResizeUpDown, zero, h - edge, w, edge);
+        if !tiling.left {
+            add(
+                Edge::BottomLeft,
+                Cursor::ResizeUpRightDownLeft,
+                zero,
+                h - corner,
+                corner,
+                corner,
+            );
+        }
+        if !tiling.right {
+            add(
+                Edge::BottomRight,
+                Cursor::ResizeUpLeftDownRight,
+                w - corner,
+                h - corner,
+                corner,
+                corner,
+            );
+        }
+    }
+    handles
 }

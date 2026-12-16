@@ -5,6 +5,7 @@ use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 use crate::system::PLATFORM_META;
 
 use super::app_view::ActivityManagerView;
+use super::icons::{Icon, icon};
 use super::state::{NavSection, PortsSubTab};
 use super::theme::Theme;
 
@@ -46,8 +47,8 @@ pub fn render_ports_view(
         // Top toolbar
         .child(
             div()
-                .px_4()
-                .py_2p5()
+                .px_5()
+                .py_4()
                 .border_b_1()
                 .border_color(theme.border)
                 .flex()
@@ -61,9 +62,16 @@ pub fn render_ports_view(
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .child(
+                            div()
+                                .mr_3()
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Ports & Sockets"),
+                        )
                         .child(sub_tab_btn(
                             "ports-tab-listen",
-                            format!("Listening Ports ({})", ports.listening.len()),
+                            format!("Listening  {}", ports.listening.len()),
                             view.ports_tab == PortsSubTab::Listening,
                             theme,
                             cx.listener(|this, _, _, cx| {
@@ -73,7 +81,7 @@ pub fn render_ports_view(
                         ))
                         .child(sub_tab_btn(
                             "ports-tab-conn",
-                            format!("Established Connections ({})", ports.connections.len()),
+                            format!("Established  {}", ports.connections.len()),
                             view.ports_tab == PortsSubTab::Connections,
                             theme,
                             cx.listener(|this, _, _, cx| {
@@ -88,10 +96,14 @@ pub fn render_ports_view(
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(220.0)).child(view.ports_search_input.clone()))
+                        .child(div().w(px(296.0)).child(view.ports_search_input.clone()))
                         .child(
                             div()
                                 .id("ports-refresh-btn")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .h(px(34.))
                                 .px_2p5()
                                 .py_1()
                                 .rounded_md()
@@ -99,13 +111,14 @@ pub fn render_ports_view(
                                 .border_1()
                                 .border_color(theme.border)
                                 .hover(|s| s.bg(theme.surface_hover))
-                                .text_size(px(11.5))
+                                .text_size(px(12.5))
                                 .text_color(theme.text_primary)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.trigger_ports_scan(cx);
                                     cx.notify();
                                 }))
+                                .child(icon(Icon::Refresh, 16., theme.text_secondary))
                                 .child("Rescan"),
                         ),
                 ),
@@ -113,18 +126,18 @@ pub fn render_ports_view(
         // Transparent OS security scope note
         .child(
             div()
-                .px_4()
+                .px_5()
                 .py_1p5()
-                .bg(theme.surface_bg)
+                .bg(theme.window_bg)
                 .border_b_1()
                 .border_color(theme.border_subtle)
                 .flex()
                 .flex_row()
                 .justify_between()
-                .text_size(px(11.0))
+                .text_size(px(11.5))
                 .text_color(theme.text_muted)
                 .child(format!(
-                    "Direct native kernel socket scan (zero subprocesses) · {} processes inspected",
+                    "Kernel socket scan   ·   {} processes inspected",
                     ports.inspected_pids
                 ))
                 .when(ports.restricted_pids > 0, |el| {
@@ -137,15 +150,15 @@ pub fn render_ports_view(
         // Column headers
         .child(
             div()
-                .h(px(28.0))
-                .px_4()
+                .h(px(34.0))
+                .px_5()
                 .flex()
                 .flex_row()
                 .items_center()
                 .bg(theme.surface_bg)
                 .border_b_1()
                 .border_color(theme.border)
-                .text_size(px(11.0))
+                .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
                 .child(div().w(px(72.0)).child("Protocol"))
@@ -196,8 +209,8 @@ pub fn render_ports_view(
                                     "port-row-{idx}-{pid}-{}",
                                     e.local_port
                                 )))
-                                .h(px(30.0))
-                                .px_4()
+                                .h(px(38.0))
+                                .px_5()
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -239,7 +252,7 @@ pub fn render_ports_view(
                                 .child(
                                     div()
                                         .w(px(86.0))
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child(format!(":{}", e.local_port)),
@@ -247,7 +260,7 @@ pub fn render_ports_view(
                                 .child(
                                     div()
                                         .w(px(170.0))
-                                        .text_size(px(11.5))
+                                        .text_size(px(12.5))
                                         .text_color(theme.text_secondary)
                                         .truncate()
                                         .child(format!("{} ({})", e.local_addr, e.family)),
@@ -256,7 +269,7 @@ pub fn render_ports_view(
                                     el.child(
                                         div()
                                             .w(px(190.0))
-                                            .text_size(px(11.5))
+                                            .text_size(px(12.5))
                                             .text_color(theme.text_secondary)
                                             .truncate()
                                             .child(remote_str),
@@ -265,7 +278,7 @@ pub fn render_ports_view(
                                 .child(
                                     div()
                                         .flex_1()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -276,7 +289,7 @@ pub fn render_ports_view(
                                         .w(px(70.0))
                                         .flex()
                                         .justify_end()
-                                        .text_size(px(11.5))
+                                        .text_size(px(12.5))
                                         .text_color(theme.text_muted)
                                         .child(pid.to_string()),
                                 )
@@ -285,7 +298,7 @@ pub fn render_ports_view(
                                         .w(px(90.0))
                                         .flex()
                                         .justify_end()
-                                        .text_size(px(10.5))
+                                        .text_size(px(11.))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(if e.is_listening {
                                             theme.success
@@ -309,10 +322,11 @@ fn sub_tab_btn(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .whitespace_nowrap()
         .px_3()
         .py_1()
         .rounded_md()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .font_weight(if active {
             FontWeight::SEMIBOLD
         } else {

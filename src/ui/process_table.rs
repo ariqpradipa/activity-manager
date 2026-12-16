@@ -4,8 +4,8 @@
 //! - Drag-resizable column widths with double-click auto-fit and synced horizontal scrolling
 //! - Flat, Grouped (App + Helpers), and Tree (Parent-Child) display modes
 //! - Per-process AND per-group live Network throughput + cumulative transfer column
-//! - Category filter pills (All, Mine, Apps, Background, System, Rosetta)
-//! - Inline CPU, Memory, and Network micro heat bars + Rosetta / Windowed / Paused / Protected badges
+//! - Category tabs (All, Mine, Apps, Background, System, Rosetta)
+//! - Inline CPU, Memory, and Network micro heat bars + Rosetta, paused, and protected indicators
 
 use std::ops::Range;
 
@@ -19,24 +19,24 @@ use crate::model::view_model::{
     ProcessCategoryFilter, ProcessViewMode, SortColumn, SortDirection, TableRowItem, count_statuses,
 };
 use crate::system::PLATFORM_META;
-use crate::system::process::{ProcessArch, ProcessKind, ProcessStatus};
+use crate::system::process::{ProcessArch, ProcessStatus};
 
 use super::app_view::ActivityManagerView;
 use super::charts::progress_bar;
+use super::icons::{Icon, icon, process_icon};
 use super::state::{ColumnWidths, ResizableColumn};
 use super::theme::Theme;
 
 pub fn render_processes_workspace(
     view: &ActivityManagerView,
+    available: f32,
     theme: Theme,
     cx: &mut Context<ActivityManagerView>,
 ) -> impl IntoElement {
-    let total_procs = view.snapshot.processes.len();
     let visible_rows = view.rows.len();
-    let (app_cnt, run_cnt, restricted_cnt, rosetta_cnt) = count_statuses(&view.snapshot.processes);
     let total_mem = view.snapshot.memory.total_bytes.max(1);
     let logical_cores = view.snapshot.cpu.topology.logical_cores.max(1) as f32;
-    let widths = view.col_widths;
+    let widths = view.col_widths.for_viewport(available);
     let total_w = widths.total_width();
 
     div()
@@ -45,185 +45,8 @@ pub fn render_processes_workspace(
         .flex()
         .flex_col()
         .overflow_hidden()
-        // Toolbar: Search + View Mode + Category Filter Pills
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_4()
-                .py_2p5()
-                .border_b_1()
-                .border_color(theme.border)
-                .bg(theme.panel_bg)
-                // Row 1: Search bar + View Mode segmented control
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2p5()
-                        .child(div().flex_1().child(view.search_input.clone()))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.text_muted)
-                                .whitespace_nowrap()
-                                .child(if visible_rows == total_procs {
-                                    format!("{total_procs} processes")
-                                } else {
-                                    format!("{visible_rows} of {total_procs}")
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .p(px(2.0))
-                                .rounded_md()
-                                .bg(theme.surface_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .children([
-                                    ProcessViewMode::Flat,
-                                    ProcessViewMode::Grouped,
-                                    ProcessViewMode::Tree,
-                                ]
-                                .into_iter()
-                                .map(|mode| {
-                                    let active = view.view_mode == mode;
-                                    div()
-                                        .id(SharedString::from(format!("mode-{}", mode.label())))
-                                        .px_2p5()
-                                        .py(px(3.0))
-                                        .rounded_sm()
-                                        .text_size(px(11.0))
-                                        .font_weight(if active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .bg(if active {
-                                            theme.accent
-                                        } else {
-                                            gpui::transparent_black()
-                                        })
-                                        .text_color(if active {
-                                            theme.text_on_accent
-                                        } else {
-                                            theme.text_secondary
-                                        })
-                                        .hover(|s| {
-                                            if active {
-                                                s
-                                            } else {
-                                                s.text_color(theme.text_primary)
-                                            }
-                                        })
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_view_mode(mode, cx);
-                                        }))
-                                        .child(mode.label())
-                                })),
-                        ),
-                )
-                // Row 2: Category filter pills + quick summary stats
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .children(
-                                    ProcessCategoryFilter::ALL_OPTIONS
-                                        .into_iter()
-                                        .filter(|cat| {
-                                            *cat != ProcessCategoryFilter::Rosetta
-                                                || PLATFORM_META.supports_rosetta
-                                                || rosetta_cnt > 0
-                                        })
-                                        .map(|cat| {
-                                        let active = view.category == cat;
-                                        let suffix = match cat {
-                                            ProcessCategoryFilter::Apps => Some(app_cnt),
-                                            ProcessCategoryFilter::Rosetta if rosetta_cnt > 0 => {
-                                                Some(rosetta_cnt)
-                                            }
-                                            _ => None,
-                                        };
-                                        div()
-                                            .id(SharedString::from(format!("cat-{}", cat.label())))
-                                            .px_2()
-                                            .py(px(2.5))
-                                            .rounded_full()
-                                            .text_size(px(11.0))
-                                            .font_weight(if active {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .bg(if active {
-                                                theme.accent_soft
-                                            } else {
-                                                theme.surface_bg
-                                            })
-                                            .border_1()
-                                            .border_color(if active {
-                                                theme.row_selected_border
-                                            } else {
-                                                theme.border_subtle
-                                            })
-                                            .text_color(if active {
-                                                theme.accent
-                                            } else {
-                                                theme.text_secondary
-                                            })
-                                            .hover(|s| {
-                                                if active {
-                                                    s
-                                                } else {
-                                                    s.bg(theme.surface_hover)
-                                                        .text_color(theme.text_primary)
-                                                }
-                                            })
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.category = cat;
-                                                this.rebuild_rows();
-                                                cx.notify();
-                                            }))
-                                            .child(match suffix {
-                                                Some(n) => format!("{} ({n})", cat.label()),
-                                                None => cat.label().to_string(),
-                                            })
-                                    },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_3()
-                                .text_size(px(10.5))
-                                .text_color(theme.text_muted)
-                                .child(format!("{run_cnt} active"))
-                                .child(format!("{} threads", view.snapshot.cpu.kernel_threads))
-                                .when(restricted_cnt > 0, |el| {
-                                    el.child(format!("{restricted_cnt} protected"))
-                                }),
-                        ),
-                ),
-        )
+        .bg(theme.panel_bg)
+        .child(process_toolbar(view, available, theme, cx))
         // Horizontally scrollable table region (header + virtualized body move in lockstep!)
         .child(
             div()
@@ -262,7 +85,7 @@ pub fn render_processes_workspace(
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.5))
+                                                .text_size(px(12.5))
                                                 .text_color(theme.text_muted)
                                                 .child("Try clearing filters or searching by name, PID, user:root, cpu>5, mem>100m, net>10k"),
                                         )
@@ -272,7 +95,6 @@ pub fn render_processes_workspace(
                                         "process-list",
                                         visible_rows,
                                         cx.processor(move |this, range: Range<usize>, _window, cx| {
-                                            let cur_widths = this.col_widths;
                                             let mut elems = Vec::with_capacity(range.len());
                                             for idx in range {
                                                 if let Some(row) = this.rows.get(idx) {
@@ -281,7 +103,7 @@ pub fn render_processes_workspace(
                                                         row,
                                                         &this.snapshot.processes,
                                                         this.selected_pid,
-                                                        cur_widths,
+                                                        widths,
                                                         total_mem,
                                                         logical_cores,
                                                         theme,
@@ -304,6 +126,215 @@ pub fn render_processes_workspace(
         )
 }
 
+fn process_toolbar(
+    view: &ActivityManagerView,
+    available: f32,
+    theme: Theme,
+    cx: &mut Context<ActivityManagerView>,
+) -> impl IntoElement {
+    let total_procs = view.snapshot.processes.len();
+    let visible_rows = view.rows.len();
+    let (app_cnt, run_cnt, restricted_cnt, rosetta_cnt) = count_statuses(&view.snapshot.processes);
+    let compact = available < 875.;
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .px_5()
+        .pt_4()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .text_size(px(if compact { 19. } else { 22. }))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Processes"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .px_2()
+                        .py_0p5()
+                        .rounded_md()
+                        .bg(theme.badge_bg)
+                        .text_color(theme.text_secondary)
+                        .child(if visible_rows == total_procs {
+                            total_procs.to_string()
+                        } else {
+                            format!("{visible_rows} / {total_procs}")
+                        }),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .min_w_0()
+                        .w(px(
+                            (available - if compact { 360. } else { 510. }).clamp(180., 360.)
+                        ))
+                        .child(view.search_input.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .p(px(3.))
+                        .rounded_lg()
+                        .bg(theme.input_bg)
+                        .border_1()
+                        .border_color(theme.border)
+                        .children(
+                            [
+                                (ProcessViewMode::Flat, Icon::List),
+                                (ProcessViewMode::Grouped, Icon::Group),
+                                (ProcessViewMode::Tree, Icon::Tree),
+                            ]
+                            .into_iter()
+                            .map(|(mode, glyph)| {
+                                let active = view.view_mode == mode;
+                                let tint = if active {
+                                    theme.text_primary
+                                } else {
+                                    theme.text_muted
+                                };
+                                div()
+                                    .id(mode.label())
+                                    .tooltip(super::chrome::hint(mode.label(), theme))
+                                    .px_2p5()
+                                    .h(px(26.))
+                                    .flex()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .rounded_md()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(tint)
+                                    .when(active, |el| {
+                                        el.bg(if theme.is_dark {
+                                            theme.surface_active
+                                        } else {
+                                            theme.panel_bg
+                                        })
+                                        .shadow_sm()
+                                    })
+                                    .hover(|s| if active { s } else { s.bg(theme.row_hover) })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_view_mode(mode, cx)
+                                    }))
+                                    .child(icon(glyph, 15., tint))
+                                    .when(!compact, |el| el.child(mode.label()))
+                            }),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_5()
+                        .whitespace_nowrap()
+                        .children(
+                            ProcessCategoryFilter::ALL_OPTIONS
+                                .into_iter()
+                                .filter(|cat| {
+                                    *cat != ProcessCategoryFilter::Rosetta
+                                        || PLATFORM_META.supports_rosetta
+                                        || rosetta_cnt > 0
+                                })
+                                .map(|cat| {
+                                    let active = view.category == cat;
+                                    let suffix = match cat {
+                                        ProcessCategoryFilter::Apps => Some(app_cnt),
+                                        ProcessCategoryFilter::Rosetta if rosetta_cnt > 0 => {
+                                            Some(rosetta_cnt)
+                                        }
+                                        _ => None,
+                                    };
+                                    div()
+                                        .id(cat.label())
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .h(px(39.))
+                                        .border_b_2()
+                                        .border_color(if active {
+                                            theme.accent
+                                        } else {
+                                            gpui::transparent_black()
+                                        })
+                                        .text_color(if active {
+                                            theme.accent
+                                        } else {
+                                            theme.text_secondary
+                                        })
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .hover(|s| s.text_color(theme.text_primary))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.category = cat;
+                                            this.rebuild_rows();
+                                            cx.notify();
+                                        }))
+                                        .child(if cat == ProcessCategoryFilter::All {
+                                            "All processes"
+                                        } else {
+                                            cat.label()
+                                        })
+                                        .when_some(suffix, |el, n| {
+                                            el.child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .text_color(theme.text_muted)
+                                                    .child(n.to_string()),
+                                            )
+                                        })
+                                }),
+                        ),
+                )
+                .when(!compact, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(icon(Icon::Pulse, 14., theme.text_muted))
+                            .child(format!("{run_cnt} active"))
+                            .child(div().mx_1().child("·"))
+                            .child(format!("{} threads", view.snapshot.cpu.kernel_threads))
+                            .when(available > 1140., |el| {
+                                el.child(div().mx_1().child("·")).child(format!(
+                                    "{} {}",
+                                    view.snapshot.cpu.open_files_system,
+                                    PLATFORM_META.open_resource_label.to_lowercase()
+                                ))
+                            })
+                            .when(restricted_cnt > 0, |el| {
+                                el.child(div().ml_2().child(icon(
+                                    Icon::Lock,
+                                    13.,
+                                    theme.text_muted,
+                                )))
+                                .child(format!("{restricted_cnt} protected"))
+                            }),
+                    )
+                }),
+        )
+}
+
 fn render_table_header(
     view: &ActivityManagerView,
     w: ColumnWidths,
@@ -315,13 +346,14 @@ fn render_table_header(
     let dragging_col = view.column_resize.map(|d| d.col);
 
     div()
-        .h(px(29.0))
+        .h(px(34.0))
         .w_full()
         .px_3()
         .flex()
         .flex_row()
         .items_center()
         .bg(theme.surface_bg)
+        .flex_shrink_0()
         .border_b_1()
         .border_color(theme.border)
         .child(header_cell(
@@ -458,26 +490,18 @@ fn header_cell(
     cx: &mut Context<ActivityManagerView>,
 ) -> impl IntoElement {
     let is_active = active_col == sort_target;
-    let arrow = if is_active {
-        match active_dir {
-            SortDirection::Ascending => " ▲",
-            SortDirection::Descending => " ▼",
-        }
-    } else {
-        ""
-    };
-
     let mut label_box = div()
         .id(id)
         .flex_1()
         .h_full()
-        .px_1p5()
+        .pl_1p5()
+        .pr(px(3.))
         .flex()
         .flex_row()
         .items_center()
         .overflow_hidden()
         .cursor_pointer()
-        .text_size(px(11.0))
+        .text_size(px(12.0))
         .font_weight(if is_active {
             FontWeight::SEMIBOLD
         } else {
@@ -540,7 +564,23 @@ fn header_cell(
         .flex()
         .flex_row()
         .items_center()
-        .child(label_box.child(format!("{title}{arrow}")))
+        .child(
+            label_box
+                .whitespace_nowrap()
+                .gap_1()
+                .child(title)
+                .when(is_active, |el| {
+                    el.child(icon(
+                        if active_dir == SortDirection::Ascending {
+                            Icon::Up
+                        } else {
+                            Icon::Down
+                        },
+                        13.,
+                        theme.accent,
+                    ))
+                }),
+        )
         .child(resize_handle)
 }
 
@@ -567,21 +607,11 @@ fn render_row(
             ..
         } => {
             let Some(process) = processes.get(*proc_idx) else {
-                return div().h(px(30.0)).into_any_element();
+                return div().h(px(39.0)).into_any_element();
             };
             let pid = process.pid;
             let is_selected = selected_pid == Some(pid);
             let indent = px((*depth as f32) * 16.0);
-
-            let dot_color = if process.status == ProcessStatus::Stopped {
-                theme.warning
-            } else if process.has_window {
-                theme.success
-            } else if process.kind == ProcessKind::System {
-                theme.text_muted
-            } else {
-                theme.accent
-            };
 
             let cpu_text = process
                 .cpu_pct
@@ -623,16 +653,36 @@ fn render_row(
                 .unwrap_or_else(|| "—".into());
 
             let name = process.name.clone();
-            let glossary_hint = process.glossary.map(|g| g.label);
             let is_rosetta = process.arch == ProcessArch::Rosetta;
             let is_paused = process.status == ProcessStatus::Stopped;
             let is_restricted = process.is_restricted;
             let has_kids = *has_children;
             let is_expanded = *expanded;
 
+            // Reserve room for the disclosure, status tags and icon before adding
+            // glossary text. Keep hover details off ordinary numeric cells.
+            let available = w.name
+                - f32::from(indent)
+                - 42.
+                - if has_kids { 20. } else { 0. }
+                - if is_restricted { 66. } else { 0. }
+                - if is_rosetta { 54. } else { 0. }
+                - if is_paused { 50. } else { 0. };
+            let name_width = name.chars().count() as f32 * 7.;
+            let description = process
+                .glossary
+                .map(|g| g.label)
+                .filter(|label| *label != name);
+            let glossary_hint = description.filter(|_| available > name_width + 70.);
+            let clipped = name_width > available
+                || description.is_some_and(|label| {
+                    glossary_hint.is_none()
+                        || name_width + 14. + label.chars().count() as f32 * 6. > available
+                });
+
             div()
                 .id(SharedString::from(format!("proc-row-{idx}-{pid}")))
-                .h(px(30.0))
+                .h(px(39.0))
                 .min_w_full()
                 .w(px(total_w))
                 .px_3()
@@ -671,10 +721,18 @@ fn render_row(
                 // Process Name
                 .child(
                     div()
+                        .id(("process-identity", pid as usize))
+                        .when(clipped, |el| {
+                            let text = match description {
+                                Some(label) => format!("{name}  ·  {label}"),
+                                None => name.clone(),
+                            };
+                            el.tooltip(super::chrome::hint(text, theme))
+                        })
                         .w(px(w.name))
                         .flex_shrink_0()
                         .px_1p5()
-                        .pl(indent + px(4.0))
+                        .pl(indent + px(6.0))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -694,19 +752,17 @@ fn render_row(
                                         this.toggle_tree_node(pid);
                                         cx.notify();
                                     }))
-                                    .child(if is_expanded { "▾" } else { "▸" }),
+                                    .child(icon(
+                                        if is_expanded { Icon::Down } else { Icon::Right },
+                                        14.,
+                                        theme.text_secondary,
+                                    )),
                             )
                         })
+                        .child(process_icon(process, 24., theme))
                         .child(
                             div()
-                                .size(px(6.5))
-                                .rounded_full()
-                                .flex_shrink_0()
-                                .bg(dot_color),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .font_weight(if is_selected || process.has_window {
                                     FontWeight::MEDIUM
                                 } else {
@@ -723,7 +779,8 @@ fn render_row(
                         .when_some(glossary_hint, |el, hint| {
                             el.child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .flex_1()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_muted)
                                     .truncate()
                                     .child(format!("· {hint}")),
@@ -736,7 +793,15 @@ fn render_row(
                             el.child(pill_badge("Paused", theme.warning, theme.warning_soft))
                         })
                         .when(is_restricted, |el| {
-                            el.child(pill_badge("Protected", theme.text_muted, theme.badge_bg))
+                            if w.name - f32::from(indent) < 288. {
+                                el.child(icon(Icon::Lock, 14., theme.text_muted))
+                            } else {
+                                el.child(pill_badge(
+                                    "Protected",
+                                    theme.text_secondary,
+                                    theme.badge_bg,
+                                ))
+                            }
                         }),
                 )
                 // PID
@@ -748,7 +813,7 @@ fn render_row(
                         .pr_2p5()
                         .flex()
                         .justify_end()
-                        .text_size(px(11.5))
+                        .text_size(px(12.5))
                         .text_color(theme.text_muted)
                         .child(pid.to_string()),
                 )
@@ -762,11 +827,13 @@ fn render_row(
                         .flex()
                         .flex_col()
                         .items_end()
+                        .relative()
+                        .h_full()
                         .justify_center()
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.5))
                                 .font_weight(if cpu_hot {
                                     FontWeight::SEMIBOLD
                                 } else {
@@ -783,19 +850,24 @@ fn render_row(
                                 })
                                 .child(cpu_text),
                         )
-                        .when(cpu_frac > 0.01, |el| {
-                            el.child(div().w(px((w.cpu - 24.0).clamp(24.0, 64.0))).child(
-                                progress_bar(
-                                    cpu_frac,
-                                    if cpu_hot {
-                                        theme.danger
-                                    } else {
-                                        theme.cpu_user
-                                    },
-                                    theme.badge_bg,
-                                    px(2.5),
-                                ),
-                            ))
+                        .when(cpu_frac > 0.025, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(5.))
+                                    .right(px(10.))
+                                    .w(px((w.cpu - 24.0).clamp(24.0, 64.0)))
+                                    .child(progress_bar(
+                                        cpu_frac,
+                                        if cpu_hot {
+                                            theme.danger
+                                        } else {
+                                            theme.cpu_user
+                                        },
+                                        theme.badge_bg,
+                                        px(2.),
+                                    )),
+                            )
                         }),
                 )
                 // Memory Footprint
@@ -808,11 +880,13 @@ fn render_row(
                         .flex()
                         .flex_col()
                         .items_end()
+                        .relative()
+                        .h_full()
                         .justify_center()
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.5))
                                 .text_color(if is_restricted {
                                     theme.text_muted
                                 } else {
@@ -820,10 +894,20 @@ fn render_row(
                                 })
                                 .child(mem_text),
                         )
-                        .when(mem_frac > 0.02, |el| {
-                            el.child(div().w(px((w.memory - 24.0).clamp(28.0, 72.0))).child(
-                                progress_bar(mem_frac, theme.mem_app, theme.badge_bg, px(2.5)),
-                            ))
+                        .when(mem_frac > 0.035, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(5.))
+                                    .right(px(10.))
+                                    .w(px((w.memory - 24.0).clamp(28.0, 72.0)))
+                                    .child(progress_bar(
+                                        mem_frac,
+                                        theme.mem_app,
+                                        theme.badge_bg,
+                                        px(2.),
+                                    )),
+                            )
                         }),
                 )
                 // Disk I/O
@@ -835,9 +919,9 @@ fn render_row(
                         .pr_2p5()
                         .flex()
                         .justify_end()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(if process.disk_total_bps().is_some_and(|b| b > 1024.0) {
-                            theme.disk_write
+                            theme.disk_read
                         } else {
                             theme.text_muted
                         })
@@ -853,11 +937,13 @@ fn render_row(
                         .flex()
                         .flex_col()
                         .items_end()
+                        .relative()
+                        .h_full()
                         .justify_center()
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .font_weight(if net_active {
                                     FontWeight::SEMIBOLD
                                 } else {
@@ -873,10 +959,20 @@ fn render_row(
                                 .truncate()
                                 .child(net_text),
                         )
-                        .when(net_frac > 0.01, |el| {
-                            el.child(div().w(px((w.network - 24.0).clamp(32.0, 84.0))).child(
-                                progress_bar(net_frac, theme.net_rx, theme.badge_bg, px(2.5)),
-                            ))
+                        .when(net_frac > 0.035, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(5.))
+                                    .right(px(10.))
+                                    .w(px((w.network - 24.0).clamp(32.0, 84.0)))
+                                    .child(progress_bar(
+                                        net_frac,
+                                        theme.net_rx,
+                                        theme.badge_bg,
+                                        px(2.),
+                                    )),
+                            )
                         }),
                 )
                 // Threads
@@ -888,7 +984,7 @@ fn render_row(
                         .pr_2p5()
                         .flex()
                         .justify_end()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_secondary)
                         .child(threads_text),
                 )
@@ -898,7 +994,7 @@ fn render_row(
                         .w(px(w.arch))
                         .flex_shrink_0()
                         .px_1p5()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(if is_rosetta {
                             theme.warning
                         } else {
@@ -913,7 +1009,7 @@ fn render_row(
                         .w(px(w.user))
                         .flex_shrink_0()
                         .px_1p5()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_secondary)
                         .truncate()
                         .child(SharedString::from(&process.user)),
@@ -926,7 +1022,7 @@ fn render_row(
             lead_pid,
             user,
             arch,
-            has_window,
+
             cpu_pct,
             memory_footprint,
             disk_total_bps,
@@ -953,7 +1049,7 @@ fn render_row(
 
             div()
                 .id(SharedString::from(format!("grp-row-{idx}-{lead}")))
-                .h(px(30.0))
+                .h(px(39.0))
                 .min_w_full()
                 .w(px(total_w))
                 .px_3()
@@ -1008,25 +1104,29 @@ fn render_row(
                                     this.toggle_group(&toggle_key);
                                     cx.notify();
                                 }))
-                                .child(if is_expanded { "▾" } else { "▸" }),
+                                .child(icon(
+                                    if is_expanded { Icon::Down } else { Icon::Right },
+                                    14.,
+                                    theme.text_secondary,
+                                )),
                         )
-                        .child(div().size(px(6.5)).rounded_full().flex_shrink_0().bg(
-                            if *has_window {
-                                theme.success
+                        .child(
+                            if let Some(proc) = processes.iter().find(|p| p.pid == lead) {
+                                process_icon(proc, 24., theme)
                             } else {
-                                theme.accent
+                                icon(Icon::Group, 20., theme.accent).into_any_element()
                             },
-                        ))
+                        )
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
                                 .child(key.clone()),
                         )
                         .child(pill_badge(
-                            format!("{count} procs"),
+                            format!("{count} processes"),
                             theme.accent,
                             theme.accent_soft,
                         )),
@@ -1039,7 +1139,7 @@ fn render_row(
                         .pr_2p5()
                         .flex()
                         .justify_end()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_muted)
                         .child(lead.to_string()),
                 )
@@ -1051,7 +1151,7 @@ fn render_row(
                         .pr_2p5()
                         .flex()
                         .justify_end()
-                        .text_size(px(11.5))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if cpu_hot {
                             theme.danger
@@ -1071,19 +1171,31 @@ fn render_row(
                         .flex()
                         .flex_col()
                         .items_end()
+                        .relative()
+                        .h_full()
                         .justify_center()
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child(format_bytes(*memory_footprint)),
                         )
-                        .when(mem_frac > 0.02, |el| {
-                            el.child(div().w(px((w.memory - 24.0).clamp(28.0, 72.0))).child(
-                                progress_bar(mem_frac, theme.mem_app, theme.badge_bg, px(2.5)),
-                            ))
+                        .when(mem_frac > 0.035, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(5.))
+                                    .right(px(10.))
+                                    .w(px((w.memory - 24.0).clamp(28.0, 72.0)))
+                                    .child(progress_bar(
+                                        mem_frac,
+                                        theme.mem_app,
+                                        theme.badge_bg,
+                                        px(2.),
+                                    )),
+                            )
                         }),
                 )
                 .child(
@@ -1094,7 +1206,7 @@ fn render_row(
                         .pr_2p5()
                         .flex()
                         .justify_end()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_muted)
                         .child(format_rate(*disk_total_bps)),
                 )
@@ -1108,11 +1220,13 @@ fn render_row(
                         .flex()
                         .flex_col()
                         .items_end()
+                        .relative()
+                        .h_full()
                         .justify_center()
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .font_weight(if net_active {
                                     FontWeight::SEMIBOLD
                                 } else {
@@ -1128,10 +1242,20 @@ fn render_row(
                                 .truncate()
                                 .child(net_text),
                         )
-                        .when(net_frac > 0.01, |el| {
-                            el.child(div().w(px((w.network - 24.0).clamp(32.0, 84.0))).child(
-                                progress_bar(net_frac, theme.net_rx, theme.badge_bg, px(2.5)),
-                            ))
+                        .when(net_frac > 0.035, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(5.))
+                                    .right(px(10.))
+                                    .w(px((w.network - 24.0).clamp(32.0, 84.0)))
+                                    .child(progress_bar(
+                                        net_frac,
+                                        theme.net_rx,
+                                        theme.badge_bg,
+                                        px(2.),
+                                    )),
+                            )
                         }),
                 )
                 .child(
@@ -1142,7 +1266,7 @@ fn render_row(
                         .pr_2p5()
                         .flex()
                         .justify_end()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_secondary)
                         .child(threads.to_string()),
                 )
@@ -1151,7 +1275,7 @@ fn render_row(
                         .w(px(w.arch))
                         .flex_shrink_0()
                         .px_1p5()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_muted)
                         .truncate()
                         .child(arch.label()),
@@ -1161,7 +1285,7 @@ fn render_row(
                         .w(px(w.user))
                         .flex_shrink_0()
                         .px_1p5()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_secondary)
                         .truncate()
                         .child(user.clone()),

@@ -634,7 +634,12 @@ impl Element for SearchTextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), theme.text_muted)
+            let hint = if bounds.size.width < px(175.) {
+                "Search…".into()
+            } else {
+                input.placeholder.clone()
+            };
+            (hint, theme.text_muted)
         } else {
             (content.clone(), theme.text_primary)
         };
@@ -774,9 +779,9 @@ impl Render for SearchInput {
             .flex_row()
             .items_center()
             .gap_2()
-            .h(px(30.0))
+            .h(px(34.0))
             .px_2p5()
-            .rounded_md()
+            .rounded_lg()
             .bg(theme.input_bg)
             .border_1()
             .border_color(if focused { theme.accent } else { theme.border })
@@ -800,16 +805,15 @@ impl Render for SearchInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(if focused {
-                        theme.accent
-                    } else {
-                        theme.text_muted
-                    })
-                    .child("⌕"),
-            )
+            .child(super::icons::icon(
+                super::icons::Icon::Search,
+                16.,
+                if focused {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                },
+            ))
             .child(
                 div()
                     .flex_1()
@@ -834,7 +838,11 @@ impl Render for SearchInput {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.clear(window, cx);
                         }))
-                        .child("×"),
+                        .child(super::icons::icon(
+                            super::icons::Icon::Close,
+                            14.,
+                            theme.text_muted,
+                        )),
                 )
             })
             .when(!has_text && !focused, |el| {

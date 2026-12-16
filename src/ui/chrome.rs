@@ -9,8 +9,10 @@ use crate::system::PLATFORM_META;
 use crate::system::verdict::{Severity, VerdictTarget};
 
 use super::app_view::ActivityManagerView;
+use super::icons::{Icon, icon};
 use super::state::{NavSection, PerfTab, ToastNotice};
 use super::theme::Theme;
+use crate::model::format::{format_bytes, format_duration_uptime};
 
 pub fn render_verdict_banner(
     view: &ActivityManagerView,
@@ -25,7 +27,7 @@ pub fn render_verdict_banner(
     let (fg, bg) = match verdict.overall {
         Severity::Critical => (theme.danger, theme.danger_soft),
         Severity::Warning => (theme.warning, theme.warning_soft),
-        Severity::Advisory => (theme.accent, theme.accent_soft),
+        Severity::Advisory => (theme.gpu, Theme::with_alpha(theme.gpu, 0.08)),
         Severity::Healthy => return None,
     };
     let target = first.target;
@@ -34,7 +36,8 @@ pub fn render_verdict_banner(
     Some(
         div()
             .px_4()
-            .py_1p5()
+            .py_1()
+            .flex_shrink_0()
             .bg(bg)
             .border_b_1()
             .border_color(Theme::with_alpha(fg, 0.35))
@@ -50,7 +53,7 @@ pub fn render_verdict_banner(
                     .items_center()
                     .gap_2()
                     .overflow_hidden()
-                    .child(div().size(px(7.0)).rounded_full().flex_shrink_0().bg(fg))
+                    .child(icon(Icon::Pulse, 16., fg))
                     .child(
                         div()
                             .text_size(px(11.5))
@@ -73,7 +76,7 @@ pub fn render_verdict_banner(
                             .px_2()
                             .py_0p5()
                             .rounded_sm()
-                            .bg(Theme::with_alpha(fg, 0.2))
+                            .hover(|s| s.bg(Theme::with_alpha(fg, 0.14)))
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(fg)
@@ -121,7 +124,7 @@ pub fn render_verdict_banner(
                                 this.verdict_dismissed = true;
                                 cx.notify();
                             }))
-                            .child("×"),
+                            .child(icon(Icon::Close, 15., theme.text_secondary)),
                     ),
             )
             .into_any_element(),
@@ -130,38 +133,87 @@ pub fn render_verdict_banner(
 
 pub fn render_footer(
     view: &ActivityManagerView,
+    wide: bool,
     theme: Theme,
     cx: &mut Context<ActivityManagerView>,
 ) -> impl IntoElement {
-    let has_filters = !view.query.is_empty() || view.category != ProcessCategoryFilter::All;
+    let has_filters = view.nav == NavSection::Processes
+        && (!view.query.is_empty() || view.category != ProcessCategoryFilter::All);
 
+    let show_shortcuts = wide && !has_filters && view.nav == NavSection::Processes;
+    let snap = &view.snapshot;
+    let battery = &snap.power.battery;
+    let (status, color) = match snap.verdict.overall {
+        Severity::Healthy => ("Healthy", theme.success),
+        Severity::Advisory => ("Advisory", theme.gpu),
+        Severity::Warning => ("Attention needed", theme.warning),
+        Severity::Critical => ("Critical pressure", theme.danger),
+    };
     div()
-        .h(px(26.0))
+        .h(px(33.))
         .w_full()
         .flex_shrink_0()
-        .px_3()
+        .px_5()
         .bg(theme.titlebar_bg)
         .border_t_1()
         .border_color(theme.border)
         .flex()
-        .flex_row()
         .items_center()
         .justify_between()
-        .text_size(px(10.5))
+        .gap_3()
+        .text_size(px(11.))
         .text_color(theme.text_muted)
+        .whitespace_nowrap()
         .child(
             div()
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap_3()
+                .gap_2()
+                .overflow_hidden()
+                .child(icon(Icon::Shield, 15., color))
+                .child(div().text_color(color).child(status))
+                .child(div().w(px(1.)).h(px(13.)).mx_1().bg(theme.border))
+                .child(
+                    div()
+                        .max_w(px(190.))
+                        .truncate()
+                        .child(snap.cpu.topology.brand.clone()),
+                )
                 .child(format!(
-                    "{} processes · {} tasks · {} threads · {} open handles",
-                    view.snapshot.processes.len(),
-                    view.snapshot.cpu.kernel_tasks,
-                    view.snapshot.cpu.kernel_threads,
-                    view.snapshot.cpu.open_files_system
+                    "·  {}  ·  Up {}  ·  {:.1} ms",
+                    format_bytes(snap.memory.total_bytes),
+                    format_duration_uptime(snap.cpu.uptime),
+                    snap.sweep_duration.as_secs_f64() * 1000.
                 ))
+                .when(battery.present, |el| {
+                    el.child(
+                        div()
+                            .id("power")
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme.text_primary))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.nav = NavSection::Performance;
+                                this.perf_tab = PerfTab::Power;
+                                cx.notify();
+                            }))
+                            .child(icon(Icon::Power, 17., theme.text_secondary))
+                            .child(format!(
+                                "{}% {}",
+                                battery.charge_pct,
+                                if battery.is_charging {
+                                    "Charging"
+                                } else if battery.external_connected {
+                                    "AC"
+                                } else {
+                                    "Battery"
+                                }
+                            )),
+                    )
+                })
                 .when(has_filters, |el| {
                     el.child(
                         div()
@@ -183,7 +235,36 @@ pub fn render_footer(
                     )
                 }),
         )
-        .child(div().child(PLATFORM_META.footer_shortcuts_hint))
+        .child(
+            div()
+                .id("footer-info")
+                .flex_shrink_0()
+                .tooltip(hint(
+                    if show_shortcuts {
+                        format!(
+                            "{} tasks   ·   {} {}",
+                            snap.cpu.kernel_tasks,
+                            snap.cpu.open_files_system,
+                            PLATFORM_META.open_resource_label.to_lowercase()
+                        )
+                    } else {
+                        PLATFORM_META.footer_shortcuts_hint.to_owned()
+                    },
+                    theme,
+                ))
+                .child(if show_shortcuts {
+                    PLATFORM_META.footer_shortcuts_hint.to_owned()
+                } else {
+                    format!(
+                        "{} processes   ·   {} tasks   ·   {} threads   ·   {} {}",
+                        snap.processes.len(),
+                        snap.cpu.kernel_tasks,
+                        snap.cpu.kernel_threads,
+                        snap.cpu.open_files_system,
+                        PLATFORM_META.open_resource_label.to_lowercase()
+                    )
+                }),
+        )
 }
 
 pub fn render_toast(toast: &ToastNotice, theme: Theme) -> impl IntoElement {
@@ -221,4 +302,40 @@ pub fn render_toast(toast: &ToastNotice, theme: Theme) -> impl IntoElement {
                 .text_color(theme.text_primary)
                 .child(toast.message.clone()),
         )
+}
+
+struct Hint {
+    text: gpui::SharedString,
+    theme: Theme,
+}
+
+impl Render for Hint {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2p5()
+            .py_1p5()
+            .max_w(px(460.))
+            .rounded_md()
+            .bg(self.theme.surface_bg)
+            .border_1()
+            .border_color(self.theme.border_strong)
+            .shadow_md()
+            .text_size(px(12.))
+            .text_color(self.theme.text_primary)
+            .child(self.text.clone())
+    }
+}
+
+pub(super) fn hint(
+    text: impl Into<gpui::SharedString>,
+    theme: Theme,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView {
+    let text = text.into();
+    move |_, cx| {
+        cx.new(|_| Hint {
+            text: text.clone(),
+            theme,
+        })
+        .into()
+    }
 }

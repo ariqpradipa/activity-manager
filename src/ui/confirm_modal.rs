@@ -1,4 +1,4 @@
-//! Native-style macOS confirmation sheet for destructive process signals (`SIGTERM` / `SIGKILL`).
+//! Confirmation sheet for destructive process actions.
 
 use gpui::{Context, FontWeight, MouseButton, div, prelude::*, px};
 
@@ -6,6 +6,7 @@ use crate::system::PLATFORM_META;
 use crate::system::control::{ProcessSignal, SafetyTier};
 
 use super::app_view::ActivityManagerView;
+use super::icons::{Icon, icon};
 use super::state::PendingSignalConfirm;
 use super::theme::Theme;
 
@@ -24,6 +25,8 @@ pub fn render_confirm_modal(
     let signal = pending.signal;
 
     let heading = match signal {
+        ProcessSignal::ForceQuit if cfg!(windows) => format!("Force terminate “{}”?", pending.name),
+        ProcessSignal::Terminate if cfg!(windows) => format!("End task “{}”?", pending.name),
         ProcessSignal::ForceQuit => format!("Force Quit \"{}\"?", pending.name),
         ProcessSignal::Terminate => format!("Quit \"{}\"?", pending.name),
         _ => format!("Signal \"{}\"?", pending.name),
@@ -45,6 +48,10 @@ pub fn render_confirm_modal(
         ),
         (_, true) => format!(
             "This immediately terminates {} (PID {}) without saving unsaved documents or running cleanup handlers.",
+            pending.name, pending.pid
+        ),
+        (_, false) if cfg!(windows) => format!(
+            "Windows will ask {} (PID {}) to close. If it has no visible window, the process will end immediately. Unsaved work may be lost.",
             pending.name, pending.pid
         ),
         (_, false) => format!(
@@ -71,8 +78,8 @@ pub fn render_confirm_modal(
         .child(
             div()
                 .id("confirm-modal-card")
-                .w(px(400.0))
-                .p_5()
+                .w(px(430.0))
+                .p_6()
                 .rounded_xl()
                 .bg(theme.panel_bg)
                 .border_1()
@@ -94,19 +101,18 @@ pub fn render_confirm_modal(
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .child(icon(
+                            Icon::Alert,
+                            22.,
+                            if is_critical || is_force {
+                                theme.danger
+                            } else {
+                                theme.warning
+                            },
+                        ))
                         .child(
                             div()
-                                .size(px(10.0))
-                                .rounded_full()
-                                .bg(if is_critical || is_force {
-                                    theme.danger
-                                } else {
-                                    theme.warning
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(15.0))
+                                .text_size(px(17.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(heading),
@@ -114,8 +120,8 @@ pub fn render_confirm_modal(
                 )
                 .child(
                     div()
-                        .text_size(px(12.5))
-                        .line_height(px(18.0))
+                        .text_size(px(13.0))
+                        .line_height(px(20.0))
                         .text_color(theme.text_secondary)
                         .child(body),
                 )

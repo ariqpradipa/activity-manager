@@ -18,6 +18,7 @@ use crate::system::power::ThermalState;
 
 use super::app_view::ActivityManagerView;
 use super::charts::{area_chart, auto_scale_max, dual_area_chart, progress_bar, stacked_bar};
+use super::icons::{Icon, icon};
 use super::state::{NavSection, PerfTab};
 use super::theme::Theme;
 
@@ -36,8 +37,9 @@ pub fn render_performance_view(
         // Sub-navigation strip
         .child(
             div()
-                .px_4()
-                .py_2()
+                .px_5()
+                .py_4()
+                .flex_shrink_0()
                 .border_b_1()
                 .border_color(theme.border)
                 .bg(theme.panel_bg)
@@ -45,12 +47,22 @@ pub fn render_performance_view(
                 .flex_row()
                 .items_center()
                 .gap_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Performance"),
+                )
                 .children(PerfTab::ALL.into_iter().map(|tab| {
                     let active = view.perf_tab == tab;
                     div()
                         .id(SharedString::from(format!("perf-tab-{}", tab.label())))
-                        .px_3()
-                        .py_1()
+                        .px_2p5()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .py_1p5()
                         .rounded_md()
                         .text_size(px(12.0))
                         .font_weight(if active {
@@ -80,6 +92,15 @@ pub fn render_performance_view(
                             this.perf_tab = tab;
                             cx.notify();
                         }))
+                        .child(icon(
+                            tab.glyph(),
+                            16.,
+                            if active {
+                                theme.accent
+                            } else {
+                                theme.text_secondary
+                            },
+                        ))
                         .child(tab.label())
                 })),
         )
@@ -89,7 +110,7 @@ pub fn render_performance_view(
                 .id("perf-scroll-body")
                 .flex_1()
                 .overflow_y_scroll()
-                .p_4()
+                .p_5()
                 .child(match view.perf_tab {
                     PerfTab::Overview => render_overview(view, theme, cx).into_any_element(),
                     PerfTab::Cpu => render_cpu_detail(view, theme).into_any_element(),
@@ -127,6 +148,7 @@ fn render_overview(
                 .child(
                     card(theme)
                         .id("ov-cpu")
+                        .hover(|s| s.border_color(theme.border_strong).bg(theme.sidebar_bg))
                         .flex_1()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -147,30 +169,35 @@ fn render_overview(
                             theme.cpu_user,
                             theme.cpu_system,
                             Some(theme.border_subtle),
-                            px(96.0),
+                            px(131.),
                         ))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .justify_between()
-                                .text_size(px(11.0))
+                                .text_size(px(12.))
                                 .text_color(theme.text_secondary)
                                 .child(format!(
                                     "User {:.1}% · Sys {:.1}%",
                                     snap.cpu.user_pct, snap.cpu.system_pct
                                 ))
-                                .child(format!(
-                                    "Load {:.2} / {:.2} / {:.2}",
-                                    snap.cpu.load_avg[0],
-                                    snap.cpu.load_avg[1],
-                                    snap.cpu.load_avg[2]
-                                )),
+                                .child(if cfg!(windows) {
+                                    format!("{} threads", snap.cpu.kernel_threads)
+                                } else {
+                                    format!(
+                                        "Load {:.2} / {:.2} / {:.2}",
+                                        snap.cpu.load_avg[0],
+                                        snap.cpu.load_avg[1],
+                                        snap.cpu.load_avg[2]
+                                    )
+                                }),
                         ),
                 )
                 .child(
                     card(theme)
                         .id("ov-mem")
+                        .hover(|s| s.border_color(theme.border_strong).bg(theme.sidebar_bg))
                         .flex_1()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -193,7 +220,7 @@ fn render_overview(
                             100.0,
                             theme.mem_app,
                             Some(theme.border_subtle),
-                            px(76.0),
+                            px(111.),
                             1.75,
                         ))
                         .child(stacked_bar(
@@ -214,16 +241,25 @@ fn render_overview(
                                 .flex()
                                 .flex_row()
                                 .justify_between()
-                                .text_size(px(11.0))
+                                .text_size(px(12.))
                                 .text_color(theme.text_secondary)
                                 .child(format!(
-                                    "App {} · Wired {} · Comp {}",
+                                    "App {} · {} {}{}",
                                     format_bytes(snap.memory.app_bytes),
+                                    PLATFORM_META.kernel_memory_label,
                                     format_bytes(snap.memory.wired_bytes),
-                                    format_bytes(snap.memory.compressed_bytes)
+                                    if cfg!(windows) {
+                                        String::new()
+                                    } else {
+                                        format!(
+                                            " · Comp {}",
+                                            format_bytes(snap.memory.compressed_bytes)
+                                        )
+                                    }
                                 ))
                                 .child(format!(
-                                    "Swap {}",
+                                    "{} {}",
+                                    if cfg!(windows) { "Page file" } else { "Swap" },
                                     format_bytes(snap.memory.swap_used_bytes)
                                 )),
                         ),
@@ -238,40 +274,47 @@ fn render_overview(
                 .child(
                     card(theme)
                         .id("ov-gpu")
+                        .hover(|s| s.border_color(theme.border_strong).bg(theme.sidebar_bg))
                         .flex_1()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.perf_tab = PerfTab::Gpu;
                             cx.notify();
                         }))
-                        .child(card_header(
-                            "GPU",
-                            &snap.gpu.primary_name,
-                            format!("{:.0}%", snap.gpu.primary_util_pct),
-                            theme.gpu,
-                            theme,
-                        ))
-                        .child(area_chart(
-                            &hist.gpu_pct,
-                            100.0,
-                            theme.gpu,
-                            Some(theme.border_subtle),
-                            px(76.0),
-                            1.75,
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.text_secondary)
-                                .child(format!(
-                                    "In-Use: {}",
-                                    format_bytes(snap.gpu.primary_memory_in_use_bytes)
-                                )),
-                        ),
+                        .when(snap.gpu.devices.is_empty(), |el| {
+                            el.child(gpu_unavailable(theme))
+                        })
+                        .when(!snap.gpu.devices.is_empty(), |el| {
+                            el.child(card_header(
+                                "GPU",
+                                &snap.gpu.primary_name,
+                                format!("{:.0}%", snap.gpu.primary_util_pct),
+                                theme.gpu,
+                                theme,
+                            ))
+                            .child(area_chart(
+                                &hist.gpu_pct,
+                                100.0,
+                                theme.gpu,
+                                Some(theme.border_subtle),
+                                px(98.),
+                                1.75,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme.text_secondary)
+                                    .child(format!(
+                                        "{} in use",
+                                        format_bytes(snap.gpu.primary_memory_in_use_bytes)
+                                    )),
+                            )
+                        }),
                 )
                 .child(
                     card(theme)
                         .id("ov-disk")
+                        .hover(|s| s.border_color(theme.border_strong).bg(theme.sidebar_bg))
                         .flex_1()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -292,11 +335,11 @@ fn render_overview(
                             theme.disk_read,
                             theme.disk_write,
                             Some(theme.border_subtle),
-                            px(76.0),
+                            px(98.),
                         ))
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(12.))
                                 .text_color(theme.text_secondary)
                                 .child(format!(
                                     "R {} · W {}",
@@ -308,6 +351,7 @@ fn render_overview(
                 .child(
                     card(theme)
                         .id("ov-net")
+                        .hover(|s| s.border_color(theme.border_strong).bg(theme.sidebar_bg))
                         .flex_1()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -316,7 +360,10 @@ fn render_overview(
                         }))
                         .child(card_header(
                             "Network",
-                            format!("{} active ifaces", snap.network.interfaces.len()),
+                            match snap.network.interfaces.len() {
+                                1 => "1 interface".to_string(),
+                                n => format!("{n} interfaces"),
+                            },
                             format_rate(snap.network.rx_bps + snap.network.tx_bps),
                             theme.net_rx,
                             theme,
@@ -328,11 +375,11 @@ fn render_overview(
                             theme.net_rx,
                             theme.net_tx,
                             Some(theme.border_subtle),
-                            px(76.0),
+                            px(98.),
                         ))
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(12.))
                                 .text_color(theme.text_secondary)
                                 .child(format!(
                                     "↓ {} · ↑ {}",
@@ -344,46 +391,54 @@ fn render_overview(
         )
         // Row 3: Hardware summary strip
         .child(
-            card(theme).child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap_4()
-                    .child(stat_kv("Chip", &snap.cpu.topology.brand, theme))
-                    .child(stat_kv(
-                        "Cores",
-                        if snap.cpu.topology.performance_cores > 0 {
-                            format!(
-                                "{} ({}P + {}E)",
-                                snap.cpu.topology.logical_cores,
-                                snap.cpu.topology.performance_cores,
-                                snap.cpu.topology.efficiency_cores
-                            )
-                        } else {
-                            format!("{} logical", snap.cpu.topology.logical_cores)
-                        },
-                        theme,
-                    ))
-                    .child(stat_kv("Model", &snap.cpu.topology.model_id, theme))
-                    .child(stat_kv("Thermal", snap.power.thermal.label(), theme))
-                    .child(stat_kv(
-                        "Uptime",
-                        format_duration_uptime(snap.cpu.uptime),
-                        theme,
-                    ))
-                    .child(stat_kv(
-                        "Open Files",
-                        snap.cpu.open_files_system.to_string(),
-                        theme,
-                    )),
-            ),
+            div()
+                .border_t_1()
+                .border_color(theme.border)
+                .pt_4()
+                .px_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_4()
+                        .child(stat_kv("Chip", &snap.cpu.topology.brand, theme))
+                        .child(stat_kv(
+                            "Cores",
+                            if snap.cpu.topology.performance_cores > 0
+                                && snap.cpu.topology.efficiency_cores > 0
+                            {
+                                format!(
+                                    "{} ({}P + {}E)",
+                                    snap.cpu.topology.logical_cores,
+                                    snap.cpu.topology.performance_cores,
+                                    snap.cpu.topology.efficiency_cores
+                                )
+                            } else {
+                                format!("{} logical", snap.cpu.topology.logical_cores)
+                            },
+                            theme,
+                        ))
+                        .child(stat_kv("Model", &snap.cpu.topology.model_id, theme))
+                        .child(stat_kv("Thermal", snap.power.thermal.label(), theme))
+                        .child(stat_kv(
+                            "Uptime",
+                            format_duration_uptime(snap.cpu.uptime),
+                            theme,
+                        ))
+                        .child(stat_kv(
+                            PLATFORM_META.open_resource_label,
+                            snap.cpu.open_files_system.to_string(),
+                            theme,
+                        )),
+                ),
         )
 }
 
 fn render_cpu_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoElement {
     let cpu = &view.snapshot.cpu;
+    let hybrid = cpu.topology.performance_cores > 0 && cpu.topology.efficiency_cores > 0;
     let hist = &view.history;
 
     div()
@@ -394,13 +449,20 @@ fn render_cpu_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEleme
             card(theme)
                 .child(card_header(
                     "CPU Utilization",
-                    format!(
-                        "{} · {} logical cores ({}P + {}E)",
-                        cpu.topology.brand,
-                        cpu.topology.logical_cores,
-                        cpu.topology.performance_cores,
-                        cpu.topology.efficiency_cores
-                    ),
+                    if hybrid {
+                        format!(
+                            "{} · {} logical cores ({}P + {}E)",
+                            cpu.topology.brand,
+                            cpu.topology.logical_cores,
+                            cpu.topology.performance_cores,
+                            cpu.topology.efficiency_cores
+                        )
+                    } else {
+                        format!(
+                            "{} · {} logical cores",
+                            cpu.topology.brand, cpu.topology.logical_cores
+                        )
+                    },
                     format_cpu_pct(cpu.total_pct),
                     theme.cpu_user,
                     theme,
@@ -430,14 +492,16 @@ fn render_cpu_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEleme
                         .when_some(cpu.e_core_avg_pct, |el, v| {
                             el.child(stat_kv("E-Cores Avg", format!("{v:.1}%"), theme))
                         })
-                        .child(stat_kv(
-                            "Load Avg",
-                            format!(
-                                "{:.2}, {:.2}, {:.2}",
-                                cpu.load_avg[0], cpu.load_avg[1], cpu.load_avg[2]
-                            ),
-                            theme,
-                        ))
+                        .when(!cfg!(windows), |el| {
+                            el.child(stat_kv(
+                                "Load Avg",
+                                format!(
+                                    "{:.2}, {:.2}, {:.2}",
+                                    cpu.load_avg[0], cpu.load_avg[1], cpu.load_avg[2]
+                                ),
+                                theme,
+                            ))
+                        })
                         .child(stat_kv("Tasks", cpu.kernel_tasks.to_string(), theme))
                         .child(stat_kv("Threads", cpu.kernel_threads.to_string(), theme)),
                 ),
@@ -453,28 +517,28 @@ fn render_cpu_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEleme
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(if cpu.topology.is_apple_silicon {
                                     "Per-Core Utilization (Apple Silicon Topology)"
-                                } else if cpu.topology.performance_cores > 0
-                                    && cpu.topology.efficiency_cores > 0
-                                {
+                                } else if hybrid {
                                     "Per-Core Utilization (Hybrid P/E Topology)"
                                 } else {
                                     "Per-Core Utilization"
                                 }),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap_3()
-                                .text_size(px(11.0))
-                                .child(legend_dot("Performance (P)", theme.p_core, theme))
-                                .child(legend_dot("Efficiency (E)", theme.e_core, theme)),
-                        ),
+                        .when(hybrid, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .gap_3()
+                                    .text_size(px(12.))
+                                    .child(legend_dot("Performance (P)", theme.p_core, theme))
+                                    .child(legend_dot("Efficiency (E)", theme.e_core, theme)),
+                            )
+                        }),
                 )
                 .child(div().flex().flex_row().flex_wrap().gap_2().children(
                     cpu.per_core.iter().map(|c| {
@@ -517,14 +581,14 @@ fn render_cpu_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEleme
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(12.))
                                                     .text_color(theme.text_secondary)
                                                     .child(format!("Core {}", c.index)),
                                             ),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(px(12.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(format!("{:.0}%", c.total_pct)),
@@ -599,15 +663,21 @@ fn render_memory_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEl
                             theme,
                         ))
                         .child(legend_dot(
-                            format!("Wired: {}", format_bytes(m.wired_bytes)),
+                            format!(
+                                "{}: {}",
+                                PLATFORM_META.kernel_memory_label,
+                                format_bytes(m.wired_bytes)
+                            ),
                             theme.mem_wired,
                             theme,
                         ))
-                        .child(legend_dot(
-                            format!("Compressed: {}", format_bytes(m.compressed_bytes)),
-                            theme.mem_compressed,
-                            theme,
-                        ))
+                        .when(!cfg!(windows), |el| {
+                            el.child(legend_dot(
+                                format!("Compressed: {}", format_bytes(m.compressed_bytes)),
+                                theme.mem_compressed,
+                                theme,
+                            ))
+                        })
                         .child(legend_dot(
                             format!("Cached Files: {}", format_bytes(m.cached_bytes)),
                             theme.mem_cached,
@@ -623,9 +693,15 @@ fn render_memory_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEl
                     .flex_wrap()
                     .gap_6()
                     .child(stat_kv("Available", format_bytes(m.available_bytes), theme))
-                    .child(stat_kv("Free Pages", format_bytes(m.free_bytes), theme))
+                    .when(!cfg!(windows), |el| {
+                        el.child(stat_kv("Free Pages", format_bytes(m.free_bytes), theme))
+                    })
                     .child(stat_kv(
-                        "Swap Used",
+                        if cfg!(windows) {
+                            "Page file (est.)"
+                        } else {
+                            "Swap Used"
+                        },
                         format!(
                             "{} / {}",
                             format_bytes(m.swap_used_bytes),
@@ -633,31 +709,53 @@ fn render_memory_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEl
                         ),
                         theme,
                     ))
-                    .child(stat_kv(
-                        "Swap Encryption",
-                        if m.swap_encrypted {
-                            "Encrypted"
-                        } else {
-                            "Standard"
-                        },
-                        theme,
-                    ))
-                    .child(stat_kv(
-                        "Page-ins/s",
-                        format!("{:.1}", m.pageins_per_sec),
-                        theme,
-                    ))
-                    .child(stat_kv(
-                        "Active Swap Rate",
-                        format!("{:.1} pages/s", m.swap_pages_per_sec),
-                        theme,
-                    )),
+                    .when(cfg!(target_os = "macos"), |el| {
+                        el.child(stat_kv(
+                            "Swap Encryption",
+                            if m.swap_encrypted {
+                                "Encrypted"
+                            } else {
+                                "Standard"
+                            },
+                            theme,
+                        ))
+                    })
+                    .when(!cfg!(windows), |el| {
+                        el.child(stat_kv(
+                            "Page-ins/s",
+                            format!("{:.1}", m.pageins_per_sec),
+                            theme,
+                        ))
+                        .child(stat_kv(
+                            "Active Swap Rate",
+                            format!("{:.1} pages/s", m.swap_pages_per_sec),
+                            theme,
+                        ))
+                    }),
             ),
         )
 }
 
+fn gpu_unavailable(theme: Theme) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_h(px(144.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .text_color(theme.text_muted)
+        .text_size(px(13.))
+        .child(icon(Icon::Gpu, 26., theme.text_muted))
+        .child("GPU metrics unavailable")
+}
+
 fn render_gpu_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoElement {
     let gpu = &view.snapshot.gpu;
+    if gpu.devices.is_empty() {
+        return card(theme).child(gpu_unavailable(theme));
+    }
 
     div()
         .flex()
@@ -691,33 +789,30 @@ fn render_gpu_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEleme
                         .items_center()
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(d.name.clone()),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(theme.text_muted)
-                                .child(match d.core_count {
-                                    Some(c) => format!(
-                                        "{c} GPU cores · {}",
-                                        if d.is_unified_memory {
-                                            "Unified Memory"
-                                        } else {
-                                            "Discrete VRAM"
-                                        }
-                                    ),
-                                    None => {
-                                        if d.is_unified_memory {
-                                            "Unified Memory".into()
-                                        } else {
-                                            "Discrete GPU".into()
-                                        }
+                        .child(div().text_size(px(12.)).text_color(theme.text_muted).child(
+                            match d.core_count {
+                                Some(c) => format!(
+                                    "{c} GPU cores · {}",
+                                    if d.is_unified_memory {
+                                        "Unified Memory"
+                                    } else {
+                                        "Discrete VRAM"
                                     }
-                                }),
-                        ),
+                                ),
+                                None => {
+                                    if d.is_unified_memory {
+                                        "Unified Memory".into()
+                                    } else {
+                                        "Discrete GPU".into()
+                                    }
+                                }
+                            },
+                        )),
                 )
                 .child(
                     div()
@@ -815,7 +910,7 @@ fn render_disk_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoElem
             card(theme)
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Mounted Volumes"),
@@ -855,7 +950,7 @@ fn render_disk_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoElem
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(12.))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
                                             "{} free of {} ({:.1}% used)",
@@ -934,7 +1029,7 @@ fn render_network_detail(
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child("Top Network Consumers (Apps & Groups)"),
@@ -942,7 +1037,7 @@ fn render_network_detail(
                         .child(
                             div()
                                 .id("net-open-grouped")
-                                .text_size(px(11.0))
+                                .text_size(px(12.))
                                 .text_color(theme.accent)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -958,7 +1053,7 @@ fn render_network_detail(
                 )
                 .child(if top_groups.is_empty() {
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.))
                         .text_color(theme.text_muted)
                         .child(PLATFORM_META.net_loading_label)
                         .into_any_element()
@@ -1046,7 +1141,7 @@ fn render_network_detail(
                                                 .items_center()
                                                 .gap_3()
                                                 .flex_shrink_0()
-                                                .text_size(px(11.0))
+                                                .text_size(px(12.))
                                                 .child(
                                                     div().text_color(theme.net_rx).child(format!(
                                                         "↓ {}",
@@ -1084,7 +1179,7 @@ fn render_network_detail(
             card(theme)
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Active Interfaces"),
@@ -1122,17 +1217,16 @@ fn render_network_detail(
                                         .child(iface.name.clone()),
                                 )
                                 .child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .text_color(theme.text_muted)
-                                        .child(if iface.is_physical {
+                                    div().text_size(px(12.)).text_color(theme.text_muted).child(
+                                        if iface.is_physical {
                                             format!(
                                                 "Physical · {}",
                                                 format_link_speed(iface.link_speed_bps)
                                             )
                                         } else {
                                             "Virtual / Tunnel".into()
-                                        }),
+                                        },
+                                    ),
                                 ),
                         )
                         .child(
@@ -1140,7 +1234,7 @@ fn render_network_detail(
                                 .flex()
                                 .flex_row()
                                 .gap_4()
-                                .text_size(px(11.5))
+                                .text_size(px(12.))
                                 .child(
                                     div()
                                         .text_color(theme.net_rx)
@@ -1189,14 +1283,14 @@ fn render_power_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEle
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(14.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child("Thermal Pressure State"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
                                     .text_color(theme.text_muted)
                                     .child(PLATFORM_META.power_source_label),
                             ),
@@ -1294,15 +1388,15 @@ fn render_power_detail(view: &ActivityManagerView, theme: Theme) -> impl IntoEle
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child("Desktop Mac detected — no internal battery present."),
+                    .child("No internal battery detected."),
             )
         })
 }
 
 fn card(theme: Theme) -> gpui::Div {
     div()
-        .p_4()
-        .rounded_xl()
+        .p_5()
+        .rounded_lg()
         .bg(theme.panel_bg)
         .border_1()
         .border_color(theme.border)
@@ -1331,21 +1425,21 @@ fn card_header(
                 .gap_0p5()
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(title.into()),
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(px(12.))
                         .text_color(theme.text_muted)
                         .child(subtitle.into()),
                 ),
         )
         .child(
             div()
-                .text_size(px(15.0))
+                .text_size(px(21.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(accent)
                 .child(value.into()),
@@ -1359,7 +1453,7 @@ fn stat_kv(label: &'static str, value: impl Into<SharedString>, theme: Theme) ->
         .gap_0p5()
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(px(12.))
                 .text_color(theme.text_muted)
                 .child(label),
         )
@@ -1381,7 +1475,7 @@ fn legend_dot(label: impl Into<SharedString>, color: gpui::Hsla, theme: Theme) -
         .child(div().size(px(7.0)).rounded_full().bg(color))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(12.))
                 .text_color(theme.text_secondary)
                 .child(label.into()),
         )
@@ -1402,7 +1496,7 @@ fn engine_meter(
                 .flex()
                 .flex_row()
                 .justify_between()
-                .text_size(px(11.5))
+                .text_size(px(12.))
                 .child(div().text_color(theme.text_secondary).child(label))
                 .child(
                     div()

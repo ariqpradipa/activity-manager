@@ -35,7 +35,7 @@ impl Default for AppConfig {
             view_mode: ProcessViewMode::Flat,
             sort_col: SortColumn::Cpu,
             sort_dir: SortDirection::Descending,
-            inspector_open: true,
+            inspector_open: false,
             col_widths: ColumnWidths::default(),
         }
     }
