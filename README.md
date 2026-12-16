@@ -49,6 +49,18 @@ brew install --cask ariqpradipa/activity-manager/activity-manager
 
 > **macOS Gatekeeper note:** Pre-built releases are currently ad-hoc signed rather than Apple-notarized, so macOS will ask you to allow the app once on first launch under **System Settings → Privacy & Security → Open Anyway**. Every release includes `SHA256SUMS.txt` and GitHub SLSA build provenance attestations (`gh attestation verify Activity-Manager-<ver>-macos-arm64.dmg --owner ariqpradipa`), or you can [build locally from source](#build-from-source) with `./scripts/bundle-app.sh` (locally compiled apps do not trigger Gatekeeper).
 
+### Nix Flake (NixOS, Linux & macOS)
+
+```bash
+# Run directly (builds from source on Linux; uses pre-built .app on macOS)
+nix run github:ariqpradipa/activity-manager
+
+# Or install the pre-built release package into your profile
+nix profile install github:ariqpradipa/activity-manager#activity-manager-bin
+```
+
+To add Activity Manager to a NixOS, Home Manager or `nix-darwin` configuration, include `inputs.activity-manager.url = "github:ariqpradipa/activity-manager";` and use `inputs.activity-manager.packages.${pkgs.stdenv.hostPlatform.system}.default` (or `overlays.default`). A Rust + GPUI development shell is available via `nix develop`.
+
 ### Three ways to investigate
 
 - **Which app is using the most memory?** Open **Processes**, choose **Grouped** and click **Memory**. Expand an app to see its helpers. **Flat** lists individual processes and **Tree** follows parent and child processes.

@@ -97,3 +97,50 @@ jobs:
       - name: Verify release build on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --release --locked
+
+  nix-flake:
+    name: Nix Flake (${{ matrix.name }})
+    needs: fmt
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            platform: linux
+          - name: macOS Apple Silicon
+            os: macos-15
+            platform: macos
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Determinate Nix
+        uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Set up Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@v2
+
+      - name: Check flake schema and outputs
+        run: nix flake check --no-build
+
+      - name: Build pre-built release package (.#activity-manager-bin)
+        run: |
+          nix build .#activity-manager-bin -o result-bin
+          test -x result-bin/bin/activity-manager
+          if [[ "${{ matrix.platform }}" == "macos" ]]; then
+            test -d "result-bin/Applications/Activity Manager.app"
+          else
+            test -f result-bin/share/applications/dev.activitymanager.ActivityManager.desktop
+          fi
+
+      - name: Build Linux package from source (.#activity-manager)
+        if: matrix.platform == 'linux'
+        run: |
+          nix build .#activity-manager -o result-src
+          test -x result-src/bin/activity-manager
+          test -f result-src/share/applications/dev.activitymanager.ActivityManager.desktop

@@ -360,6 +360,15 @@ jobs:
               brew install --cask ariqpradipa/activity-manager/activity-manager
               ```
 
+              ### Nix Flake (NixOS, Linux & macOS)
+              ```bash
+              # Run directly (builds from source on Linux; uses pre-built .app on macOS)
+              nix run github:ariqpradipa/activity-manager
+
+              # Or install the pre-built release package directly
+              nix profile install github:ariqpradipa/activity-manager#activity-manager-bin
+              ```
+
               ### Verify Checksums
               ```bash
               sha256sum -c SHA256SUMS.txt --ignore-missing
@@ -387,28 +396,31 @@ jobs:
             release-assets/*.zip
             release-assets/SHA256SUMS.txt
 
-      - name: Checkout main for Homebrew Cask update
+      - name: Checkout main for Homebrew Cask & Nix Flake updates
         if: needs.prepare.outputs.draft != 'true' && needs.prepare.outputs.prerelease != 'true'
         uses: actions/checkout@v7
         with:
           ref: main
           path: repo-main
 
-      - name: Update Homebrew Cask for released version
+      - name: Update Homebrew Cask & Nix Flake for released version
         if: needs.prepare.outputs.draft != 'true' && needs.prepare.outputs.prerelease != 'true'
         shell: bash
         run: |
           set -euo pipefail
           VER="${{ needs.prepare.outputs.version }}"
-          ARM64_SHA="$(awk -v f="Activity-Manager-${VER}-macos-arm64.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
-          X86_64_SHA="$(awk -v f="Activity-Manager-${VER}-macos-x86_64.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
+          LINUX_X86_64_SHA="$(awk -v f="Activity-Manager-${VER}-linux-x86_64.tar.gz" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
+          LINUX_ARM64_SHA="$(awk -v f="Activity-Manager-${VER}-linux-arm64.tar.gz" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
+          MACOS_ARM64_SHA="$(awk -v f="Activity-Manager-${VER}-macos-arm64.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
+          MACOS_X86_64_SHA="$(awk -v f="Activity-Manager-${VER}-macos-x86_64.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
           cd repo-main
-          chmod +x scripts/update-homebrew-cask.sh
-          ./scripts/update-homebrew-cask.sh "$VER" "$ARM64_SHA" "$X86_64_SHA"
-          if ! git diff --quiet Casks/activity-manager.rb; then
+          chmod +x scripts/update-homebrew-cask.sh scripts/update-nix-release.sh
+          ./scripts/update-homebrew-cask.sh "$VER" "$MACOS_ARM64_SHA" "$MACOS_X86_64_SHA"
+          ./scripts/update-nix-release.sh "$VER" "$LINUX_X86_64_SHA" "$LINUX_ARM64_SHA" "$MACOS_ARM64_SHA" "$MACOS_X86_64_SHA"
+          if ! git diff --quiet Casks/activity-manager.rb nix/release.json; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add Casks/activity-manager.rb
-            git commit -m "chore(homebrew): update cask to v${VER} [skip ci]"
+            git add Casks/activity-manager.rb nix/release.json
+            git commit -m "chore(release): update Homebrew Cask and Nix flake to v${VER} [skip ci]"
             git push origin HEAD:main
           fi
